@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import ast
 import os
+import json
 import sys
 from pathlib import Path
+from contextlib import nullcontext
 from types import ModuleType, SimpleNamespace
 from typing import Any, Dict
 from unittest.mock import patch
@@ -12,8 +14,10 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 source = ROOT / "core/deploy/modes.py"
 functions = [node for node in ast.parse(source.read_text()).body
-             if isinstance(node, ast.FunctionDef) and node.name in {"_env_flag", "_enable_engine"}]
-ns = dict(os=os, Any=Any, Dict=Dict)
+             if isinstance(node, ast.FunctionDef) and node.name in {
+                 "_env_flag", "_acceleration_config", "_acceleration_setup", "_enable_engine"
+             }]
+ns = dict(os=os, json=json, Any=Any, Dict=Dict, nullcontext=nullcontext)
 exec(compile(ast.Module(functions, type_ignores=[]), str(source), "exec"), ns)
 
 calls = []
@@ -56,8 +60,50 @@ with patch.dict(sys.modules, {"core.external_o5": module}):
     with patch.dict(os.environ, {**base, "O5_ACCELERATION_HARDWARE": "a100"}, clear=True):
         ns["_enable_engine"](model, tp=False, cfg={})
         assert calls[-1][1]["mode"] == "single" and calls[-1][1]["devices"] == ("cuda:3",)
+    with patch.dict(os.environ, {
+        **base, "O5_ACCELERATION_HARDWARE": "a100",
+        "O5_PREFILL_GRAPH_MAX_GRAPHS": "1", "O5_T2W_MAX_GRAPHS": "1",
+    }, clear=True):
+        ns["_enable_engine"](model, tp=False, cfg={})
+        assert calls[-1][1]["prefill_graph_max_graphs"] == 1
+        assert calls[-1][1]["t2w_max_graphs"] == 1
     with patch.dict(os.environ, {}, clear=True):
         before = len(calls)
         assert ns["_enable_engine"](model, tp=True, cfg={})["acceleration"] == "disabled"
         assert len(calls) == before
-print("EXTERNAL_ACCEL_OPTIONS_PASS: opt-in flags, defaults, config precedence, TP/EP/single, disabled")
+print("EXTERNAL_ACCEL_OPTIONS_PASS: opt-in flags, defaults, config precedence, TP/EP/single, caps, disabled")
+
+# A process-wide JSON configuration makes accepted backend options usable by
+# the ordinary Worker launcher, which does not forward arbitrary deploy cfg.
+with patch.dict(sys.modules, {"core.external_o5": module}):
+    with patch.dict(os.environ, {**base, "O5_ACCELERATION_CONFIG_JSON": json.dumps({
+        "hardware": "a100", "mode": "single", "devices": ["cuda:3"],
+        "shared_expert_scratch": True, "prefill_graph_max_graphs": 1,
+    })}, clear=True):
+        ns["_enable_engine"](model, tp=False, cfg={"acceleration_config": {"prefill_graph_max_graphs": 2}})
+        configured = calls[-1][1]
+        assert configured["shared_expert_scratch"] is True
+        assert configured["prefill_graph_max_graphs"] == 2
+        assert configured["hardware"] == "a100"
+    for invalid in ("[]", "null", "true", '"not-an-object"'):
+        with patch.dict(os.environ, {**base, "O5_ACCELERATION_CONFIG_JSON": invalid}, clear=True):
+            try:
+                ns["_enable_engine"](model, tp=False, cfg={})
+            except ValueError as exc:
+                assert "JSON object" in str(exc)
+            else:
+                raise AssertionError(f"Accepted invalid deployment config {invalid}")
+
+# Public initialization receives the identical concrete config later attached.
+context_calls = []
+context = nullcontext()
+accel.make_config = lambda **kwargs: dict(kwargs, concrete_factory=True)
+accel.initialization_context = lambda llm, config: context_calls.append((llm, config)) or context
+with patch.dict(sys.modules, {"core.external_o5": module}):
+    with patch.dict(os.environ, base, clear=True):
+        init_context, implementation, configured = ns["_acceleration_setup"](model, tp=True, cfg={})
+        assert init_context is context
+        assert context_calls[-1] == (model.llm, configured)
+        ns["_enable_engine"](model, tp=True, cfg={}, prepared=(implementation, configured))
+        assert calls[-1][1] is configured and configured["concrete_factory"] is True
+print("EXTERNAL_ACCEL_PUBLIC_CONTRACT_PASS: JSON options, caller precedence, object validation, shared init/attach config")

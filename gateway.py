@@ -313,7 +313,7 @@ _BLOCKED_ADMIN_STATIC_PATHS = {"/static/admin.html", "/static/admin.html/"}
 # PUT /api/config/eta、参考音频上传、会话录音）都不对外。评测本地网关不设这个开关，行为不变。
 _API_ONLY = os.getenv("GATEWAY_API_ONLY", "").lower() in {"1", "true", "yes", "on"}
 _API_ONLY_PREFIXES = ("/api-docs", "/control", "/overview")
-_API_ONLY_EXACT = {"/health", "/v1/models"}
+_API_ONLY_EXACT = {"/health", "/v1/models", "/v1/info"}
 
 
 def api_only_allows(path: str) -> bool:
@@ -1828,13 +1828,17 @@ async def list_models():
 
 @app.get("/v1/info")
 async def realtime_info():
-    """EA-compatible discovery for this native gateway; no intermediary relay."""
-    if worker_pool is None:
-        raise HTTPException(status_code=503, detail="Service not ready")
+    """Native EA discovery for one unambiguous advertised model pool."""
+    from urllib.parse import urlencode
+
     try:
-        models = [entry for _, _, entry in catalog_entries(endpoint_registry)]
+        entries = catalog_entries(endpoint_registry)
     except ModelCatalogError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if len(entries) != 1:
+        raise HTTPException(status_code=503, detail="Native discovery requires exactly one advertised model")
+    _, pool, model = entries[0]
+
     def public_identity(value):
         if isinstance(value, dict):
             return {key: public_identity(item) for key, item in value.items()
@@ -1842,21 +1846,25 @@ async def realtime_info():
         if isinstance(value, list):
             return [public_identity(item) for item in value]
         return value
-    identity = public_identity((models[0].get("loaded_model") or {}) if models else {})
+
+    identity = public_identity(model.get("loaded_model") or {})
     identity.setdefault("model_family", "o5")
-    identity.setdefault("profile_id", "o5-isolated-network-diagnostics")
-    total, available = len(worker_pool.workers), worker_pool.idle_count
-    return {
+    identity.setdefault("profile_id", model["id"])
+    workers = list(pool.workers.values())
+    payload = {
         "protocol_version": "4",
-        "available_workers": available,
-        "queue_length": worker_pool.queue_length,
-        "workers": [{"worker_id": worker_id, "status": "idle" if available else "busy",
-                     "draining": False, "profile_id": identity["profile_id"]}
-                    for worker_id in worker_pool.workers],
-        "models": [{"model": identity, "workers": total, "available": available}],
-        "realtime_paths": {mode: f"/v1/realtime?model=minicpm-o5&mode={mode}"
-                           for mode in ("audio", "omni")},
+        "available_workers": pool.idle_count,
+        "queue_length": pool.queue_length,
+        "workers": [{"worker_id": worker.worker_id, "status": worker.status.value,
+                     "draining": worker.draining, "profile_id": identity["profile_id"]}
+                    for worker in workers],
+        "models": [{"model": identity, "workers": len(workers), "available": pool.idle_count}],
+        "realtime_paths": {
+            mode: "/v1/realtime?" + urlencode({"model": model["id"], "mode": mode})
+            for mode in ("audio", "omni") if mode in model["capabilities"]["modes"]
+        },
     }
+    return JSONResponse(payload, headers=_PUBLIC_CORS_HEADERS)
 
 
 @app.websocket("/v1/realtime")

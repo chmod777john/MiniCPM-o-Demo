@@ -1,4 +1,4 @@
-"""多端点路由：每个端点独立的 Worker 组与队列、强制关闭、Worker 连不上时重新排队、API-only 模式。
+"""模型路由：每个模型独立的 Worker 组与队列、强制关闭、Worker 连不上时重新排队、API-only 模式。
 
 端到端部分起真实的 Gateway 应用（TestClient）+ 不带模型的假 Worker（uvicorn 线程），
 不碰 GPU、不碰集群。
@@ -167,13 +167,16 @@ def gw(monkeypatch) -> Iterator[TestClient]:
 def _register(client: TestClient, endpoint: str, worker_id: str, port: int, **model) -> None:
     async def go() -> None:
         pool = gateway.endpoint_registry.get(endpoint) or await gateway.endpoint_registry.create(endpoint)
+        model.setdefault("profile_id", endpoint)
         await pool.register_worker(worker_id=worker_id, endpoint=f"127.0.0.1:{port}", model_info=model)
 
     client.portal.call(go)
 
 
 def _open(client: TestClient, endpoint: str, mode: str = "audio"):
-    ws = client.websocket_connect(f"/e/{endpoint}/v1/realtime?mode={mode}")
+    pool = gateway.endpoint_registry.get(endpoint)
+    model_id = next(iter(pool.workers.values())).model_info["profile_id"]
+    ws = client.websocket_connect(f"/v1/realtime?model={model_id}&mode={mode}")
     return ws.__enter__(), ws
 
 
@@ -256,7 +259,8 @@ def test_unknown_endpoint_is_rejected(gw: TestClient) -> None:
     from starlette.websockets import WebSocketDisconnect as StarletteDisconnect
 
     with pytest.raises(StarletteDisconnect) as info:
-        with gw.websocket_connect("/e/nope/v1/realtime?mode=audio") as ws:
+        with gw.websocket_connect("/v1/realtime?model=nope&mode=audio") as ws:
+            assert ws.receive_json()["error"]["code"] == "model_not_found"
             ws.receive_json()
     assert info.value.code == 4404
 
@@ -264,27 +268,38 @@ def test_unknown_endpoint_is_rejected(gw: TestClient) -> None:
 def test_info_is_public_and_hides_worker_addresses(gw: TestClient) -> None:
     with _FakeWorker("A") as a:
         _register(gw, "alpha", "wa", a.port, profile_id="model-a",
-                  session_defaults={"tts_pad_protocol": "revised"})
-        r = gw.get("/e/alpha/v1/info")
+                  checkpoint_path="/private/checkpoint.pt", session_defaults={"tts_pad_protocol": "revised"})
+        r = gw.get("/v1/info")
         assert r.status_code == 200 and r.headers["access-control-allow-origin"] == "*"
         body = r.json()
-        assert body["protocol_version"] == "5" and body["available_workers"] == 1
-        assert body["realtime_paths"] == {"audio": "/e/alpha/v1/realtime?mode=audio",
-                                          "omni": "/e/alpha/v1/realtime?mode=omni"}
-        assert body["models"] == [{"model": {"profile_id": "model-a",
+        assert body["protocol_version"] == "4" and body["available_workers"] == 1
+        assert body["realtime_paths"] == {"audio": "/v1/realtime?model=model-a&mode=audio",
+                                          "omni": "/v1/realtime?model=model-a&mode=omni"}
+        assert body["models"] == [{"model": {"profile_id": "model-a", "model_family": "o5",
                                              "session_defaults": {"tts_pad_protocol": "revised"}},
                                    "workers": 1, "available": 1}]
         assert "127.0.0.1" not in r.text and str(a.port) not in r.text
-    assert gw.get("/e/nope/v1/info").status_code == 404
+        assert "/private" not in r.text
+        assert body["workers"][0]["status"] == "idle"
+        assert body["workers"][0]["draining"] is False
+
+
+def test_info_rejects_ambiguous_models(gw: TestClient) -> None:
+    with _FakeWorker("A") as a, _FakeWorker("B") as b:
+        _register(gw, "alpha", "wa", a.port)
+        _register(gw, "beta", "wb", b.port)
+        assert gw.get("/v1/info").status_code == 503
 
 
 def test_api_only_mode_hides_everything_else(gw: TestClient, monkeypatch) -> None:
     monkeypatch.setattr(gateway, "_API_ONLY", True)
-    gw.portal.call(gateway.endpoint_registry.create, "alpha")
-    assert gw.get("/health").status_code == 200
-    assert gw.get("/e/alpha/v1/info").status_code == 200
-    for path in ("/status", "/workers", "/api/queue", "/sessions", "/", "/admin", "/api/config/eta"):
-        assert gw.get(path).status_code == 404, path
+    with _FakeWorker("A") as a:
+        _register(gw, "alpha", "wa", a.port)
+        assert gw.get("/health").status_code == 200
+        assert gw.get("/v1/info").status_code == 200
+        assert gw.get("/v1/models").status_code == 200
+        for path in ("/status", "/workers", "/api/queue", "/sessions", "/", "/admin", "/api/config/eta"):
+            assert gw.get(path).status_code == 404, path
 
 
 def test_messages_sent_while_queued_are_forwarded_after_dispatch(gw: TestClient) -> None:
@@ -329,17 +344,18 @@ def test_disconnect_while_queued_releases_the_ticket(gw: TestClient) -> None:
         cm1.__exit__(None, None, None)
 
 
-@pytest.mark.parametrize("query", ["", "?mode=video", "?mode=chat", "?mode=Omni"])
-def test_endpoint_only_accepts_audio_or_omni(gw: TestClient, query: str) -> None:
-    """v5:端点会话只有 audio / omni;缺省或旧的 video / chat 都直接拒绝,不默认成哪一种。"""
-
+@pytest.mark.parametrize("query", ["", "&mode=unknown", "&mode=Omni"])
+def test_model_rejects_unsupported_mode(gw: TestClient, query: str) -> None:
+    """Current mainline routes by public model; audio/video/omni are valid capabilities."""
     from starlette.websockets import WebSocketDisconnect as StarletteDisconnect
 
-    gw.portal.call(gateway.endpoint_registry.create, "alpha")
-    with pytest.raises(StarletteDisconnect) as info:
-        with gw.websocket_connect(f"/e/alpha/v1/realtime{query}") as ws:
-            ws.receive_json()
-    assert info.value.code == 1008
+    with _FakeWorker("A") as a:
+        _register(gw, "alpha", "wa", a.port)
+        with pytest.raises(StarletteDisconnect) as info:
+            with gw.websocket_connect(f"/v1/realtime?model=alpha{query}") as ws:
+                while True:
+                    ws.receive_json()
+        assert info.value.code == 1008
 
 
 @pytest.mark.parametrize("mode", ["audio", "omni"])
@@ -353,3 +369,27 @@ def test_url_mode_is_stamped_into_session_init(gw: TestClient, mode: str) -> Non
         ws.send_json({"type": "session.close"})
         _until(ws, "session.closed")
         cm.__exit__(None, None, None)
+
+
+def test_video_keeps_explicit_omni_init_for_map(gw: TestClient) -> None:
+    with _FakeWorker("A") as a:
+        _register(gw, "alpha", "wa", a.port)
+        ws, cm = _open(gw, "alpha", mode="video")
+        ws.send_json({"type": "session.init", "payload": {"protocol_version": "4", "input_mode": "omni"}})
+        assert _until(ws, "session.created")[-1]["input_mode"] == "omni"
+        ws.send_json({"type": "session.close"})
+        _until(ws, "session.closed")
+        cm.__exit__(None, None, None)
+
+
+def test_dedicated_default_preserves_resolved_model_identity(gw: TestClient, monkeypatch) -> None:
+    monkeypatch.setenv("GATEWAY_ALLOW_SINGLE_MODEL_DEFAULT", "1")
+    with _FakeWorker("A") as a:
+        _register(gw, "alpha", "wa", a.port, profile_id="served-model")
+        with gw.websocket_connect("/v1/realtime?mode=audio") as ws:
+            ws.send_json({"type": "session.init"})
+            assert _until(ws, "session.created")[-1]["model_id"] == "served-model"
+            ws.send_json({"type": "session.close"})
+            _until(ws, "session.closed")
+        with gw.websocket_connect("/v1/realtime?model=wrong&mode=audio") as ws:
+            assert ws.receive_json()["error"]["code"] == "model_not_found"
