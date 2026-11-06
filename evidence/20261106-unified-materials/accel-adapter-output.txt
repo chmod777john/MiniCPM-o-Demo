@@ -1,0 +1,2 @@
+EXTERNAL_ACCEL_OPTIONS_PASS: opt-in flags, defaults, config precedence, TP/EP/single, caps, disabled
+EXTERNAL_ACCEL_PUBLIC_CONTRACT_PASS: JSON options, caller precedence, object validation, shared init/attach config

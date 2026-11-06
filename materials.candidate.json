@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "date_utc": "2026-11-06",
+  "status": "isolated integration candidate; CPU contract verified; new GPU/public acceptance pending",
+  "hf": {
+    "branch": "fc",
+    "commit": "528cb102868278f276d99a562a67c8912eee8996",
+    "exclude_worktree_changes": true
+  },
+  "accel": {
+    "branch": "accel/package-isolation-20261103",
+    "commit": "551480d60788838a77d9cc3903737640be4a969d",
+    "latest_mainline_ancestor": "8491424de476e328f1096b27e2a7ac0d94eac523"
+  },
+  "demo": {
+    "branch": "integration/demo-adapter-fc-unified-materials-20261106",
+    "base_commit": "dd208705551e1ad0d7660ff8a263ea86f5b9a17f",
+    "source_revision": "capture checkout HEAD at assembly; require clean tracked source"
+  },
+  "jemio": {
+    "source": "independent repository",
+    "pin_owner": "/root/jemio_direct_ea_map_switch",
+    "included_in_inference_images": false
+  },
+  "evidence": {
+    "report": "docs/unified-materials-20261106.md",
+    "cpu_junit": "evidence/20261106-unified-materials/unified-demo-cpu-junit.xml",
+    "worker_final_junit": "evidence/20261106-unified-materials/worker-lifecycle-junit.xml",
+    "accel_junit": "evidence/20261106-unified-materials/backend-contract-junit.xml",
+    "real_gpu_three_channel_acceptance": false
+  }
+}
