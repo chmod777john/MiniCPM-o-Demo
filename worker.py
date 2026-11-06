@@ -208,12 +208,55 @@ async def health():
 
 
 
+_TURN_BASED_MODES = frozenset({"chat", "turn_based", "turn-based"})
+_REALTIME_ADMISSION_TIMEOUT_S = 30.0
+_REALTIME_ADMISSION_LOCK = asyncio.Lock()
+_FULL_DUPLEX_MODES = frozenset({"audio", "video", "omni", "duplex", "full_duplex", "full-duplex"})
+
+
+def _normalize_runtime_mode(value: Any, *, source: str) -> str:
+    """Map public mode spellings to the backend runtime's two native modes."""
+    mode = str(value or "").strip().lower()
+    if mode in _TURN_BASED_MODES:
+        return "turn_based"
+    if mode in _FULL_DUPLEX_MODES:
+        return "full_duplex"
+    raise RuntimeError(f"unsupported {source} mode: {value!r}")
+
+
+def _resolve_runtime_mode(first: Dict[str, Any], query_mode: Optional[str]) -> str:
+    """Resolve one Session's runtime mode entirely inside the Worker."""
+    if str(first.get("type") or "") != "session.init":
+        raise RuntimeError(
+            f"first message must be session.init, got: {first.get('type')!r}"
+        )
+    payload = _init_payload(first)
+    candidates = (
+        ("payload.mode", payload.get("mode")),
+        ("payload.input_mode", payload.get("input_mode")),
+        ("query mode", query_mode),
+    )
+    resolved = {
+        _normalize_runtime_mode(value, source=source)
+        for source, value in candidates
+        if value
+    }
+    if len(resolved) > 1:
+        raise RuntimeError(
+            "conflicting session modes: "
+            + ", ".join(f"{source}={value!r}" for source, value in candidates if value)
+        )
+    return next(iter(resolved), "full_duplex")
+
+
+def _runtime_status(mode: str) -> WorkerStatus:
+    return WorkerStatus.BUSY_CHAT if mode == "turn_based" else WorkerStatus.DUPLEX_ACTIVE
+
+
 async def _handle_remote_backend_runtime_ws(
     ws: WebSocket,
     *,
-    mode: str,
-    active_status: WorkerStatus,
-    idle_status: WorkerStatus,
+    query_mode: Optional[str],
 ) -> None:
     """Bridge worker runtime WebSocket to backend_server.py."""
 
@@ -224,22 +267,24 @@ async def _handle_remote_backend_runtime_ws(
     if worker is None:
         await ws.close(code=1013, reason="Worker not ready")
         return
-    if not worker.state.is_idle:
-        await ws.close(code=1013, reason=f"Worker busy: {worker.state.status.value}")
-        return
-
-    await ws.accept()
-    worker.state.status = active_status
+    # Reserve the single stateful slot while the first init is being read.
+    await _REALTIME_ADMISSION_LOCK.acquire()
+    admission_lock_owned = True
+    try:
+        if not worker.state.is_idle:
+            await ws.close(code=1013, reason=f"Worker busy: {worker.state.status.value}")
+            _REALTIME_ADMISSION_LOCK.release()
+            return
+        await ws.accept()
+    except BaseException:
+        _REALTIME_ADMISSION_LOCK.release()
+        raise
     trace = create_local_trace("worker", ws.query_params.get("trace_id"))
     if trace:
-        trace.emit("connection_open", direction="gateway_to_worker", mode=mode)
-    runtime = BackendRuntimeSession(
-        backend_base_url=backend_url,
-        mode=mode,
-        trace_id=ws.query_params.get("trace_id"),
-        worker_connection_id=trace.connection_id if trace else None,
-    )
+        trace.emit("connection_open", direction="gateway_to_worker", mode=query_mode)
+    runtime: Optional[BackendRuntimeSession] = None
     backend_closed = False
+    runtime_tasks: List[asyncio.Task] = []
 
     async def _send_runtime_event(event: Any) -> Dict[str, Any]:
         payload = _event_payload(event)
@@ -260,23 +305,25 @@ async def _handle_remote_backend_runtime_ws(
         receive_started_ns = time.monotonic_ns()
         if trace:
             trace.emit("frame_receive_wait_started", direction="gateway_to_worker")
-        first_raw = await ws.receive_text()
+        first_raw = await asyncio.wait_for(ws.receive_text(), timeout=_REALTIME_ADMISSION_TIMEOUT_S)
         first = json.loads(first_raw)
+        if not isinstance(first, dict):
+            raise RuntimeError("first message must be a JSON object")
         if trace:
             trace.emit("frame_received", direction="gateway_to_worker", duration_ns=time.monotonic_ns() - receive_started_ns, **metadata_from_obj(first))
-        first_type = str(first.get("type") or "")
-        pending_input: Optional[Dict[str, Any]] = None
-
-        if first_type == "session.init":
-            init_params = _init_payload(first)
-        elif first_type == "input.append":
-            init_params = {"mode": mode}
-            pending_input = _input_payload(first)
-        else:
-            raise RuntimeError(f"first message must initialize or push input, got: {first_type}")
-
-        init_params = dict(init_params)
-        init_params.setdefault("mode", mode)
+        mode = _resolve_runtime_mode(first, query_mode)
+        worker.state.status = _runtime_status(mode)
+        _REALTIME_ADMISSION_LOCK.release()
+        admission_lock_owned = False
+        runtime = BackendRuntimeSession(
+            backend_base_url=backend_url,
+            mode=mode,
+            trace_id=ws.query_params.get("trace_id"),
+            worker_connection_id=trace.connection_id if trace else None,
+        )
+        init_params = dict(_init_payload(first))
+        # The Worker owns normalization; Gateway relays the original init.
+        init_params["mode"] = mode
         init_started = time.monotonic_ns()
         if trace:
             trace.emit("backend_init_started", direction="worker_to_backend")
@@ -289,14 +336,6 @@ async def _handle_remote_backend_runtime_ws(
         if init_event.get("type") == "session.closed":
             backend_closed = True
             return
-
-        if pending_input is not None:
-            push_started = time.monotonic_ns()
-            if trace:
-                trace.emit("backend_push_send_started", direction="worker_to_backend", **metadata_from_obj({"type": "input.append", "input": pending_input}))
-            await runtime.push(pending_input)
-            if trace:
-                trace.emit("backend_push_send_done", direction="worker_to_backend", duration_ns=time.monotonic_ns() - push_started, **metadata_from_obj({"type": "input.append", "input": pending_input}))
 
         async def client_to_backend() -> None:
             nonlocal backend_closed
@@ -363,15 +402,17 @@ async def _handle_remote_backend_runtime_ws(
                     backend_closed = True
                     return
 
+        runtime_tasks = [
+            asyncio.create_task(client_to_backend()),
+            asyncio.create_task(backend_to_client()),
+        ]
         done, pending = await asyncio.wait(
-            [
-                asyncio.create_task(client_to_backend()),
-                asyncio.create_task(backend_to_client()),
-            ],
+            runtime_tasks,
             return_when=asyncio.FIRST_COMPLETED,
         )
         for task in pending:
             task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
         for task in done:
             task.result()
 
@@ -382,55 +423,52 @@ async def _handle_remote_backend_runtime_ws(
         try:
             await _send_runtime_event({
                 "type": "session.closed",
-                "session_id": runtime.session_id,
+                "session_id": runtime.session_id if runtime is not None else None,
                 "reason": "backend_error",
                 "diagnostic": {"message": str(exc)},
             })
         except Exception:
             pass
     finally:
-        try:
-            if not backend_closed:
-                await runtime.unary("close", {"reason": "worker_disconnected"})
-        except Exception:
-            logger.exception("Remote backend runtime cleanup failed")
-        worker.state.status = idle_status
-        worker.state.current_ticket_id = None
-        try:
-            await ws.close()
-        except Exception:
-            pass
-        if trace:
-            trace.emit("connection_close", direction="gateway_to_worker")
-            await trace.close()
+        async def cleanup() -> None:
+            # Keep cleanup alive when the peer disappears immediately after the
+            # terminal frame. Otherwise task cancellation can orphan a backend
+            # pull and omit the diagnostic recorder's terminal summary.
+            for task in runtime_tasks:
+                if not task.done():
+                    task.cancel()
+            if runtime_tasks:
+                await asyncio.gather(*runtime_tasks, return_exceptions=True)
+            if runtime is not None:
+                try:
+                    if not backend_closed:
+                        await runtime.unary("close", {"reason": "worker_disconnected"})
+                except Exception:
+                    logger.exception("Remote backend runtime cleanup failed")
+                finally:
+                    try:
+                        await runtime.aclose()
+                    except Exception:
+                        logger.exception("Remote backend transport cleanup failed")
+            worker.state.status = WorkerStatus.IDLE
+            worker.state.current_ticket_id = None
+            if admission_lock_owned:
+                _REALTIME_ADMISSION_LOCK.release()
+            if trace:
+                trace.emit("connection_close", direction="gateway_to_worker")
+                await trace.close()
+            try:
+                await ws.close()
+            except Exception:
+                pass
+
+        await asyncio.shield(asyncio.create_task(cleanup()))
 
 
-@app.websocket("/v1/worker/chat")
-async def worker_chat_runtime_ws(ws: WebSocket):
-    """Worker-internal turn-based chat runtime protocol (backend-server only)."""
-    await _handle_remote_backend_runtime_ws(
-        ws,
-        mode="turn_based",
-        active_status=WorkerStatus.BUSY_CHAT,
-        idle_status=WorkerStatus.IDLE,
-    )
-
-
-# ========== Duplex WebSocket ==========
-
-@app.websocket("/v1/worker/duplex")
-async def worker_duplex_runtime_ws(ws: WebSocket):
-    """Worker-internal duplex runtime protocol (backend-server only).
-
-    This endpoint is meant for gateway-worker communication and uses runtime
-    event payloads instead of page/demo-shaped result messages.
-    """
-    await _handle_remote_backend_runtime_ws(
-        ws,
-        mode="full_duplex",
-        active_status=WorkerStatus.DUPLEX_ACTIVE,
-        idle_status=WorkerStatus.IDLE,
-    )
+@app.websocket("/v1/realtime")
+async def worker_realtime_runtime_ws(ws: WebSocket):
+    """One Worker endpoint; select chat/duplex from the client's session.init."""
+    await _handle_remote_backend_runtime_ws(ws, query_mode=ws.query_params.get("mode"))
 
 
 # ============ 缓存状态查询 ==========

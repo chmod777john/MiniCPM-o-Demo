@@ -1,19 +1,26 @@
+"""Recorder root configuration is independent of Gateway application pages."""
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 
-def test_session_dir_maps_backend_session_id_directly(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("configured", "environment", "recording", "expected"), [
+    ("/cli/root", "/env/root", "/config/root", "/cli/root"),
+    (None, "/env/root", "/config/root", "/env/root"),
+    (None, None, "/config/root", "/config/root"),
+    (None, None, None, "data/sessions"),
+])
+def test_sessions_root_precedence(monkeypatch, tmp_path, configured, environment, recording, expected):
+    import config
     import gateway
-
-    class _Service:
-        data_dir = "data"
-
-    class _Config:
-        service = _Service()
-        data_dir = "data"
-
-    backend_dir = tmp_path / "data" / "sessions" / "sess_abc"
-
+    cfg = SimpleNamespace(recording=SimpleNamespace(dir=recording), data_dir="data")
+    monkeypatch.setattr(config, "get_config", lambda: cfg)
     monkeypatch.setattr(gateway, "_BASE_DIR", str(tmp_path))
-    monkeypatch.setattr(gateway, "get_config", lambda: _Config(), raising=False)
-
-    assert Path(gateway._session_dir("sess_abc")) == backend_dir.resolve()
+    monkeypatch.setitem(gateway.GATEWAY_CONFIG, "session_dir", configured)
+    if environment:
+        monkeypatch.setenv("O5_SESSION_DATA_DIR", environment)
+    else:
+        monkeypatch.delenv("O5_SESSION_DATA_DIR", raising=False)
+    target = Path(expected) if expected.startswith("/") else tmp_path / expected
+    assert Path(gateway._sessions_root()) == target.resolve()

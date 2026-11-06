@@ -70,6 +70,12 @@ export O5_TTS_FA2_WHOLE_DECODE=1
 export O5_CANVAS_WINDOW_EXACT_CHAIN=1
 ```
 
+分包版 accel 通过公共 `make_config` 和 `initialization_context` 接入，初始化与
+attach 使用同一份卡型配置。后端专属选项可放入 `O5_ACCELERATION_CONFIG_JSON`
+（JSON 对象）；显式部署 `acceleration_config` 优先于这个环境变量。单卡
+A100 历史优化是可选配置，不会自动替换 TP2 或其他卡型的默认行为。当前候选
+的完整物料 SHA、配置和验证范围见 [统一物料记录](docs/unified-materials-20261106.md)。
+
 其他卡型应使用对应环境和 accel 配置；`O5_ACCELERATION_HARDWARE=auto` 可用于自动识别。普通双工的 `DUPLEX_SLOT_PROTOCOL` 需要与 checkpoint 匹配：slot 词表由 SDK 动态提供，权重的 embedding / lm_head 必须覆盖所需 token。
 
 在项目目录保存运行配置，例如 `run-config.json`，其中路径也要替换：
@@ -124,23 +130,11 @@ export FC_DEPLOYMENT_PROFILE=/path/to/fc-profile.json
 
 Profile 中的模型路径、权重和部署模式应与本次部署一致。字段定义见 [profiles.py](core/fc_duplex/profiles.py)。Gallery 页面从所选 API 的 `/v1/info` 读取模型默认参数，preset 主要描述 system 与参考音频。FC 协议见 [Realtime API v5](docs/fc-duplex/semantic-realtime-api-v5.md)。
 
-## 4. 打开页面
+## 4. API 与应用服务
 
-普通页面由上面的 gateway 提供：
+Gateway 现在只提供模型目录、命名实时端点和 Worker 调度，不再提供 HTML 页面或文档站。模型输入输出契约见 [Gateway Worker transport](docs/gateway-thin-transport.md)。
 
-| 页面 | 路径 |
-|---|---|
-| 首页 | `/` |
-| 单工 | `/turnbased` |
-| 普通音频双工 | `/audio_duplex` |
-| 普通视频双工 | `/omni` |
-| 移动端 | `/mobile/`、`/mobile-omni/` |
-
-例如本机访问 `https://localhost:8009/`。从源码部署移动端时，先在 `frontend/mobile` 中执行 `bun install --frozen-lockfile` 和 `bun run build:static`；工具版本与开发方式见 [移动端 README](frontend/mobile/README.md)。
-
-### 独立 FC Demo Gallery
-
-`demos/` 下的应用由 `demo_server.py` 单独提供页面与应用接口，通过 API 使用模型。在另一个终端执行（重新设置本终端的 `PROJECT_DIR` 和 `VENV_DIR`）：
+`demos/` 下的页面与应用接口由 `demo_server.py` 独立提供。浏览器从应用服务取得 HTML / JS，然后连接配置的模型 API；Gateway 主入口为 `/v1/realtime?model=<model-id>&mode=audio|video`，历史命名端点保留兼容入口。Jemio 是独立仓库，三通道 UI 与工具沙箱不包含在本推理服务中。在另一个终端执行（重新设置本终端的 `PROJECT_DIR` 和 `VENV_DIR`）：
 
 ```bash
 export PROJECT_DIR=/path/to/o5/demo

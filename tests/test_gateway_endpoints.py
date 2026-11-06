@@ -111,19 +111,30 @@ def _fake_worker_app(name: str) -> FastAPI:
     async def health():
         return {"worker_status": "idle"}
 
-    @app.websocket("/v1/worker/duplex")
+    @app.websocket("/v1/realtime")
     async def duplex(ws: WebSocket):
         await ws.accept()
         try:
-            async for raw in ws.iter_text():
+            while True:
+                message = await ws.receive()
+                if message["type"] == "websocket.disconnect":
+                    return
+                raw = message.get("text")
+                if raw is None:
+                    await ws.send_bytes(message["bytes"])
+                    continue
                 frame = json.loads(raw)
                 if frame.get("type") == "session.init":
                     await ws.send_json({"type": "session.created", "session_id": f"s_{name}_{time.time_ns()}",
                                         "worker": name,
-                                        "input_mode": (frame.get("payload") or {}).get("input_mode")})
+                                        "input_mode": (frame.get("payload") or {}).get("input_mode"),
+                                        "received_payload": frame.get("payload"),
+                                        "transport_mode": ws.query_params.get("mode")})
                 elif frame.get("type") == "session.close":
                     await ws.send_json({"type": "session.closed", "reason": "client"})
                     return
+                elif frame.get("type") == "opaque.echo":
+                    await ws.send_text(raw)
                 else:
                     await ws.send_json({"type": "echo", "worker": name})
         except WebSocketDisconnect:
@@ -291,6 +302,40 @@ def test_info_rejects_ambiguous_models(gw: TestClient) -> None:
         assert gw.get("/v1/info").status_code == 503
 
 
+def test_info_reports_real_busy_and_draining_status(gw: TestClient):
+    with _FakeWorker("A") as a:
+        _register(gw, "alpha", "wa", a.port)
+
+        async def mark_busy():
+            record = gateway.endpoint_registry.get("alpha").workers["wa"]
+            record.status = GatewayWorkerStatus.DUPLEX_ACTIVE
+            record.draining = True
+
+        gw.portal.call(mark_busy)
+        body = gw.get("/v1/info").json()
+        assert body["available_workers"] == 0
+        assert body["models"][0]["available"] == 0
+        assert body["workers"][0]["status"] == "duplex_active"
+        assert body["workers"][0]["draining"] is True
+
+
+def test_legacy_registration_requires_explicit_dedicated_binding(gw, monkeypatch):
+    from fastapi import HTTPException
+    from gateway_modules.models import WorkerRegistrationRequest
+
+    monkeypatch.setenv("GATEWAY_SINGLE_MODEL_ID", "served-model")
+    with _FakeWorker("A") as a:
+        async def register(payload):
+            return await gateway.register_worker("legacy-worker", WorkerRegistrationRequest(**payload))
+
+        gw.portal.call(register, {"endpoint": f"127.0.0.1:{a.port}"})
+        assert gw.get("/v1/models").json()["data"][0]["id"] == "served-model"
+        assert gw.get("/v1/info").json()["models"][0]["model"]["identity_source"] == "deployment_binding"
+        with pytest.raises(HTTPException) as error:
+            gw.portal.call(register, {"endpoint": f"127.0.0.1:{a.port}", "model_id": "other-model"})
+        assert error.value.status_code == 409
+
+
 def test_api_only_mode_hides_everything_else(gw: TestClient, monkeypatch) -> None:
     monkeypatch.setattr(gateway, "_API_ONLY", True)
     with _FakeWorker("A") as a:
@@ -359,13 +404,15 @@ def test_model_rejects_unsupported_mode(gw: TestClient, query: str) -> None:
 
 
 @pytest.mark.parametrize("mode", ["audio", "omni"])
-def test_url_mode_is_stamped_into_session_init(gw: TestClient, mode: str) -> None:
+def test_url_mode_does_not_rewrite_session_init(gw: TestClient, mode: str) -> None:
     with _FakeWorker("A") as a:
         _register(gw, "alpha", "wa", a.port)
         ws, cm = _open(gw, "alpha", mode=mode)
         ws.send_json({"type": "session.init", "payload": {"protocol_version": "5"}})
         created = _until(ws, "session.created")[-1]
-        assert created["input_mode"] == mode
+        assert created["input_mode"] is None
+        assert created["received_payload"] == {"protocol_version": "5"}
+        assert created["transport_mode"] == mode
         ws.send_json({"type": "session.close"})
         _until(ws, "session.closed")
         cm.__exit__(None, None, None)
@@ -388,8 +435,58 @@ def test_dedicated_default_preserves_resolved_model_identity(gw: TestClient, mon
         _register(gw, "alpha", "wa", a.port, profile_id="served-model")
         with gw.websocket_connect("/v1/realtime?mode=audio") as ws:
             ws.send_json({"type": "session.init"})
-            assert _until(ws, "session.created")[-1]["model_id"] == "served-model"
+            assert _until(ws, "session.created")[-1]["worker"] == "A"
             ws.send_json({"type": "session.close"})
             _until(ws, "session.closed")
         with gw.websocket_connect("/v1/realtime?model=wrong&mode=audio") as ws:
             assert ws.receive_json()["error"]["code"] == "model_not_found"
+
+
+def test_single_default_does_not_choose_between_two_models(gw, monkeypatch):
+    monkeypatch.setenv("GATEWAY_ALLOW_SINGLE_MODEL_DEFAULT", "1")
+    with _FakeWorker("A") as a, _FakeWorker("B") as b:
+        _register(gw, "alpha", "wa", a.port)
+        _register(gw, "beta", "wb", b.port)
+        with gw.websocket_connect("/v1/realtime?mode=audio") as ws:
+            assert ws.receive_json()["error"]["code"] == "model_required"
+
+
+def test_gateway_no_longer_serves_application_pages(gw: TestClient, monkeypatch) -> None:
+    monkeypatch.setattr(gateway, "_API_ONLY", False)
+    assert gw.get("/").json()["service"] == "o5-realtime-gateway"
+    for path in ("/omni", "/audio_duplex", "/turnbased", "/mobile/", "/admin", "/docs/",
+                 "/static/index.html", "/api/presets", "/api/assets/ref_audio", "/api/sessions", "/api/apps"):
+        assert gw.get(path).status_code == 404, path
+
+
+@pytest.mark.parametrize("retained", [False, True])
+def test_real_relay_preserves_text_bytes_and_finalizes_trace(gw, tmp_path, monkeypatch, retained):
+    """The default relay is opaque even when payload-free tracing is enabled."""
+    monkeypatch.setenv("O5_NETWORK_TRACE_DIR", str(tmp_path))
+    with _FakeWorker("opaque") as fake:
+        _register(gw, "alpha", "wa", fake.port)
+        query = "&ordinary_reconnect=1" if retained else ""
+        with gw.websocket_connect(f"/v1/realtime?model=alpha&mode=audio{query}") as ws:
+            ws.send_json({"type": "session.init", "payload": {"input_mode": "audio"}})
+            _until(ws, "session.created")
+            opaque = '{ "type" : "opaque.echo", "text" : "私密文本", "input_id" : "opaque-unit" }'
+            ws.send_text(opaque)
+            assert ws.receive_text() == opaque
+            binary = b"\x00\xff\xfeopaque-binary"
+            ws.send_bytes(binary)
+            assert ws.receive_bytes() == binary
+            ws.send_json({"type": "session.close"})
+            _until(ws, "session.closed")
+    for _ in range(100):
+        files = list(tmp_path.glob("*.jsonl"))
+        if files and '"trace_summary"' in files[0].read_text():
+            break
+        time.sleep(0.01)
+    assert len(files) == 1
+    content = files[0].read_text()
+    rows = [json.loads(line) for line in content.splitlines()]
+    assert rows[-1]["event"] == "trace_summary"
+    assert rows[-1]["dropped_events"] == 0
+    assert any(row.get("input_id") == "opaque-unit" for row in rows)
+    assert any(str(row.get("api_session_id") or "").startswith("s_opaque_") for row in rows)
+    assert "私密文本" not in content and "opaque-binary" not in content
