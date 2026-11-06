@@ -1854,11 +1854,21 @@ async def realtime_ws(ws: WebSocket):
         await ws.accept()
         await ws.send_json({"type": "error", "error": {"code": code, "message": message}})
         await ws.close(code=close_code)
-    if not model_id:
+    # Dedicated publishers may consume their service selector before forwarding.
+    # Opt in only for an unambiguous catalog; explicit model IDs stay strict.
+    allow_single_model = os.environ.get("GATEWAY_ALLOW_SINGLE_MODEL_DEFAULT") == "1"
+    if not model_id and not allow_single_model:
         await reject("model_required", "The model query parameter is required", 1008)
         return
     try:
-        selected = next((item for item in catalog_entries(endpoint_registry) if item[2]["id"] == model_id), None)
+        entries = catalog_entries(endpoint_registry)
+        if not model_id:
+            if len(entries) != 1:
+                await reject("model_required", "An explicit model is required unless exactly one model is registered", 1008)
+                return
+            selected = entries[0]
+        else:
+            selected = next((item for item in entries if item[2]["id"] == model_id), None)
     except ModelCatalogError as exc:
         await reject("model_catalog_unavailable", str(exc), 1013)
         return
