@@ -283,7 +283,7 @@ def test_info_is_public_and_hides_worker_addresses(gw: TestClient) -> None:
         r = gw.get("/v1/info")
         assert r.status_code == 200 and r.headers["access-control-allow-origin"] == "*"
         body = r.json()
-        assert body["protocol_version"] == "4" and body["available_workers"] == 1
+        assert body["protocol_version"] == "5" and body["available_workers"] == 1
         assert body["realtime_paths"] == {"audio": "/v1/realtime?model=model-a&mode=audio",
                                           "video": "/v1/realtime?model=model-a&mode=video",
                                           "omni": "/v1/realtime?model=model-a&mode=omni"}

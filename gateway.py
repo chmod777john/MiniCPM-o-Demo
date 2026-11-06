@@ -997,7 +997,7 @@ async def realtime_info():
     identity.setdefault("profile_id", model["id"])
     workers = list(pool.workers.values())
     payload = {
-        "protocol_version": "4",
+        "protocol_version": API_PROTOCOL_VERSION,
         "available_workers": pool.idle_count,
         "queue_length": pool.queue_length,
         "workers": [{"worker_id": worker.worker_id, "status": worker.status.value,
