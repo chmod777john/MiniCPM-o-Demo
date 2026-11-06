@@ -263,3 +263,73 @@ def test_modality_conflict_rejects_before_backend_creation(worker_client, url_mo
         ws.send_json({"type": "session.init", "payload": {"protocol_version": "5", **compatibility}})
         assert ws.receive_json()["reason"] == "input_mode_error"
     assert _FakeRuntimeSession.instances == []
+
+
+@pytest.mark.parametrize("pending_type", ["response.output.delta", "session.closed"])
+def test_pending_pull_cannot_send_after_client_terminal(monkeypatch, caplog, pending_type):
+    """Closing the socket yields to a pull that was already awaiting its result."""
+    async def scenario():
+        pull_started = asyncio.Event()
+        release_pull = asyncio.Event()
+
+        class Runtime(_FakeRuntimeSession):
+            async def pull(self):
+                pull_started.set()
+                try:
+                    await release_pull.wait()
+                    return RuntimeEvent(channel="session", payload={"event": {
+                        "type": pending_type, "session_id": self.session_id,
+                        "input_id": "input-1", "kind": "audio",
+                    }})
+                finally:
+                    self.pull_finished = True
+
+        class Socket:
+            query_params = {}
+
+            def __init__(self):
+                self.read_count = 0
+                self.closed = False
+                self.sent = []
+                self.sends_after_close = 0
+
+            async def accept(self):
+                pass
+
+            async def receive_text(self):
+                self.read_count += 1
+                if self.read_count == 1:
+                    return json.dumps({"type": "session.init", "payload": {}})
+                await pull_started.wait()
+                return json.dumps({"type": "session.close", "reason": "test_done"})
+
+            async def send_json(self, payload):
+                if self.closed:
+                    self.sends_after_close += 1
+                    raise RuntimeError('Cannot call "send" once a close message has been sent.')
+                self.sent.append(payload)
+
+            async def close(self, **kwargs):
+                self.closed = True
+                release_pull.set()
+                # Deterministically give backend_to_client its pending result
+                # before client_to_backend finishes and the supervisor cancels it.
+                await asyncio.sleep(0)
+
+        monkeypatch.setattr(worker_module, "BackendRuntimeSession", Runtime)
+        monkeypatch.setattr(worker_module, "create_local_trace", lambda *a: None)
+        monkeypatch.setattr(worker_module, "_REALTIME_ADMISSION_LOCK", asyncio.Lock())
+        monkeypatch.setattr(worker_module, "worker", worker_module.RemoteBackendWorker(
+            backend_server_url="http://backend.test"))
+        monkeypatch.setitem(worker_module.WORKER_CONFIG, "backend_server_url", "http://backend.test")
+        ws = Socket()
+        await asyncio.wait_for(worker_module._handle_remote_backend_runtime_ws(ws, query_mode="audio"), 2)
+        assert [e["type"] for e in ws.sent] == ["session.created", "session.closed"]
+        assert ws.sent[-1]["reason"] == "test_done"
+        assert ws.sends_after_close == 0
+        runtime = Runtime.instances[-1]
+        assert runtime.pull_finished and runtime.transport_closed
+        assert worker_module.worker.state.is_idle
+
+    asyncio.run(scenario())
+    assert "Remote backend runtime failed" not in caplog.text

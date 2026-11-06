@@ -9,3 +9,14 @@
 - Sources: diagnostic snapshot `129045d5`, EA native info `bf25b519`, LIS dedicated model patches `4942e971` + `29bc7ffd`, deploy adapter `b86bfd86`; thin transport `31bde672` / `29ced479` / `de68633c`; queue `f02585c7`, WAV `40d88024`.
 - Validation evidence: `/user/weihongliang/analysis-runs/20261106-unified-materials-three-channel/demo/`; CPU checks only until explicitly recorded otherwise.
 - Handoff: exact Git commit and source manifest; do not push or modify formal branch.
+# Terminal send race follow-up
+
+Created 2026-11-06 UTC by `/root` from branch
+`integration/demo-adapter-fc-unified-materials-20261106`, commit
+`2e4f43a079b50ddceea2f2712128b963d6a8f2dc`.
+
+Purpose: fix the Worker close/pull race reproduced by the independent Raw
+browser video session `sess_36bca8f61dd8` on owned task 1490673. This worktree
+owns only the Worker fix, its focused regression, and local evidence. No
+deployment, current service, or formal branch is modified here. The deployment
+owner receives a committed patch and controls rollout of the new candidate.

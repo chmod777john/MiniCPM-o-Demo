@@ -1,0 +1,285 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="2" time="0.130" timestamp="2026-11-06T11:56:46.637274+00:00" hostname="notebook-job-no-gpu-agent-train-655279-main-0"><testcase classname="tests.test_worker_realtime_unified" name="test_pending_pull_cannot_send_after_client_terminal[response.output.delta]" time="0.002"><failure message="assert 2 == 0&#10; +  where 2 = &lt;tests.test_worker_realtime_unified.test_pending_pull_cannot_send_after_client_terminal.&lt;locals&gt;.scenario.&lt;locals&gt;.Socket object at 0x7f686a431900&gt;.sends_after_close">monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7f686a2b3400&gt;
+caplog = &lt;_pytest.logging.LogCaptureFixture object at 0x7f686a2b1cf0&gt;
+pending_type = 'response.output.delta'
+
+    @pytest.mark.parametrize("pending_type", ["response.output.delta", "session.closed"])
+    def test_pending_pull_cannot_send_after_client_terminal(monkeypatch, caplog, pending_type):
+        """Closing the socket yields to a pull that was already awaiting its result."""
+        async def scenario():
+            pull_started = asyncio.Event()
+            release_pull = asyncio.Event()
+    
+            class Runtime(_FakeRuntimeSession):
+                async def pull(self):
+                    pull_started.set()
+                    try:
+                        await release_pull.wait()
+                        return RuntimeEvent(channel="session", payload={"event": {
+                            "type": pending_type, "session_id": self.session_id,
+                            "input_id": "input-1", "kind": "audio",
+                        }})
+                    finally:
+                        self.pull_finished = True
+    
+            class Socket:
+                query_params = {}
+    
+                def __init__(self):
+                    self.read_count = 0
+                    self.closed = False
+                    self.sent = []
+                    self.sends_after_close = 0
+    
+                async def accept(self):
+                    pass
+    
+                async def receive_text(self):
+                    self.read_count += 1
+                    if self.read_count == 1:
+                        return json.dumps({"type": "session.init", "payload": {}})
+                    await pull_started.wait()
+                    return json.dumps({"type": "session.close", "reason": "test_done"})
+    
+                async def send_json(self, payload):
+                    if self.closed:
+                        self.sends_after_close += 1
+                        raise RuntimeError('Cannot call "send" once a close message has been sent.')
+                    self.sent.append(payload)
+    
+                async def close(self, **kwargs):
+                    self.closed = True
+                    release_pull.set()
+                    # Deterministically give backend_to_client its pending result
+                    # before client_to_backend finishes and the supervisor cancels it.
+                    await asyncio.sleep(0)
+    
+            monkeypatch.setattr(worker_module, "BackendRuntimeSession", Runtime)
+            monkeypatch.setattr(worker_module, "create_local_trace", lambda *a: None)
+            monkeypatch.setattr(worker_module, "_REALTIME_ADMISSION_LOCK", asyncio.Lock())
+            monkeypatch.setattr(worker_module, "worker", worker_module.RemoteBackendWorker(
+                backend_server_url="http://backend.test"))
+            monkeypatch.setitem(worker_module.WORKER_CONFIG, "backend_server_url", "http://backend.test")
+            ws = Socket()
+            await asyncio.wait_for(worker_module._handle_remote_backend_runtime_ws(ws, query_mode="audio"), 2)
+            assert [e["type"] for e in ws.sent] == ["session.created", "session.closed"]
+            assert ws.sent[-1]["reason"] == "test_done"
+            assert ws.sends_after_close == 0
+            runtime = Runtime.instances[-1]
+            assert runtime.pull_finished and runtime.transport_closed
+            assert worker_module.worker.state.is_idle
+    
+&gt;       asyncio.run(scenario())
+
+tests/test_worker_realtime_unified.py:334: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/lib/python3.10/asyncio/runners.py:44: in run
+    return loop.run_until_complete(main)
+/usr/lib/python3.10/asyncio/base_events.py:649: in run_until_complete
+    return future.result()
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    async def scenario():
+        pull_started = asyncio.Event()
+        release_pull = asyncio.Event()
+    
+        class Runtime(_FakeRuntimeSession):
+            async def pull(self):
+                pull_started.set()
+                try:
+                    await release_pull.wait()
+                    return RuntimeEvent(channel="session", payload={"event": {
+                        "type": pending_type, "session_id": self.session_id,
+                        "input_id": "input-1", "kind": "audio",
+                    }})
+                finally:
+                    self.pull_finished = True
+    
+        class Socket:
+            query_params = {}
+    
+            def __init__(self):
+                self.read_count = 0
+                self.closed = False
+                self.sent = []
+                self.sends_after_close = 0
+    
+            async def accept(self):
+                pass
+    
+            async def receive_text(self):
+                self.read_count += 1
+                if self.read_count == 1:
+                    return json.dumps({"type": "session.init", "payload": {}})
+                await pull_started.wait()
+                return json.dumps({"type": "session.close", "reason": "test_done"})
+    
+            async def send_json(self, payload):
+                if self.closed:
+                    self.sends_after_close += 1
+                    raise RuntimeError('Cannot call "send" once a close message has been sent.')
+                self.sent.append(payload)
+    
+            async def close(self, **kwargs):
+                self.closed = True
+                release_pull.set()
+                # Deterministically give backend_to_client its pending result
+                # before client_to_backend finishes and the supervisor cancels it.
+                await asyncio.sleep(0)
+    
+        monkeypatch.setattr(worker_module, "BackendRuntimeSession", Runtime)
+        monkeypatch.setattr(worker_module, "create_local_trace", lambda *a: None)
+        monkeypatch.setattr(worker_module, "_REALTIME_ADMISSION_LOCK", asyncio.Lock())
+        monkeypatch.setattr(worker_module, "worker", worker_module.RemoteBackendWorker(
+            backend_server_url="http://backend.test"))
+        monkeypatch.setitem(worker_module.WORKER_CONFIG, "backend_server_url", "http://backend.test")
+        ws = Socket()
+        await asyncio.wait_for(worker_module._handle_remote_backend_runtime_ws(ws, query_mode="audio"), 2)
+        assert [e["type"] for e in ws.sent] == ["session.created", "session.closed"]
+        assert ws.sent[-1]["reason"] == "test_done"
+&gt;       assert ws.sends_after_close == 0
+E       assert 2 == 0
+E        +  where 2 = &lt;tests.test_worker_realtime_unified.test_pending_pull_cannot_send_after_client_terminal.&lt;locals&gt;.scenario.&lt;locals&gt;.Socket object at 0x7f686a431900&gt;.sends_after_close
+
+tests/test_worker_realtime_unified.py:329: AssertionError</failure></testcase><testcase classname="tests.test_worker_realtime_unified" name="test_pending_pull_cannot_send_after_client_terminal[session.closed]" time="0.002"><failure message="assert 2 == 0&#10; +  where 2 = &lt;tests.test_worker_realtime_unified.test_pending_pull_cannot_send_after_client_terminal.&lt;locals&gt;.scenario.&lt;locals&gt;.Socket object at 0x7f686a28e530&gt;.sends_after_close">monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7f686a2b1300&gt;
+caplog = &lt;_pytest.logging.LogCaptureFixture object at 0x7f686a28c1f0&gt;
+pending_type = 'session.closed'
+
+    @pytest.mark.parametrize("pending_type", ["response.output.delta", "session.closed"])
+    def test_pending_pull_cannot_send_after_client_terminal(monkeypatch, caplog, pending_type):
+        """Closing the socket yields to a pull that was already awaiting its result."""
+        async def scenario():
+            pull_started = asyncio.Event()
+            release_pull = asyncio.Event()
+    
+            class Runtime(_FakeRuntimeSession):
+                async def pull(self):
+                    pull_started.set()
+                    try:
+                        await release_pull.wait()
+                        return RuntimeEvent(channel="session", payload={"event": {
+                            "type": pending_type, "session_id": self.session_id,
+                            "input_id": "input-1", "kind": "audio",
+                        }})
+                    finally:
+                        self.pull_finished = True
+    
+            class Socket:
+                query_params = {}
+    
+                def __init__(self):
+                    self.read_count = 0
+                    self.closed = False
+                    self.sent = []
+                    self.sends_after_close = 0
+    
+                async def accept(self):
+                    pass
+    
+                async def receive_text(self):
+                    self.read_count += 1
+                    if self.read_count == 1:
+                        return json.dumps({"type": "session.init", "payload": {}})
+                    await pull_started.wait()
+                    return json.dumps({"type": "session.close", "reason": "test_done"})
+    
+                async def send_json(self, payload):
+                    if self.closed:
+                        self.sends_after_close += 1
+                        raise RuntimeError('Cannot call "send" once a close message has been sent.')
+                    self.sent.append(payload)
+    
+                async def close(self, **kwargs):
+                    self.closed = True
+                    release_pull.set()
+                    # Deterministically give backend_to_client its pending result
+                    # before client_to_backend finishes and the supervisor cancels it.
+                    await asyncio.sleep(0)
+    
+            monkeypatch.setattr(worker_module, "BackendRuntimeSession", Runtime)
+            monkeypatch.setattr(worker_module, "create_local_trace", lambda *a: None)
+            monkeypatch.setattr(worker_module, "_REALTIME_ADMISSION_LOCK", asyncio.Lock())
+            monkeypatch.setattr(worker_module, "worker", worker_module.RemoteBackendWorker(
+                backend_server_url="http://backend.test"))
+            monkeypatch.setitem(worker_module.WORKER_CONFIG, "backend_server_url", "http://backend.test")
+            ws = Socket()
+            await asyncio.wait_for(worker_module._handle_remote_backend_runtime_ws(ws, query_mode="audio"), 2)
+            assert [e["type"] for e in ws.sent] == ["session.created", "session.closed"]
+            assert ws.sent[-1]["reason"] == "test_done"
+            assert ws.sends_after_close == 0
+            runtime = Runtime.instances[-1]
+            assert runtime.pull_finished and runtime.transport_closed
+            assert worker_module.worker.state.is_idle
+    
+&gt;       asyncio.run(scenario())
+
+tests/test_worker_realtime_unified.py:334: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/lib/python3.10/asyncio/runners.py:44: in run
+    return loop.run_until_complete(main)
+/usr/lib/python3.10/asyncio/base_events.py:649: in run_until_complete
+    return future.result()
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    async def scenario():
+        pull_started = asyncio.Event()
+        release_pull = asyncio.Event()
+    
+        class Runtime(_FakeRuntimeSession):
+            async def pull(self):
+                pull_started.set()
+                try:
+                    await release_pull.wait()
+                    return RuntimeEvent(channel="session", payload={"event": {
+                        "type": pending_type, "session_id": self.session_id,
+                        "input_id": "input-1", "kind": "audio",
+                    }})
+                finally:
+                    self.pull_finished = True
+    
+        class Socket:
+            query_params = {}
+    
+            def __init__(self):
+                self.read_count = 0
+                self.closed = False
+                self.sent = []
+                self.sends_after_close = 0
+    
+            async def accept(self):
+                pass
+    
+            async def receive_text(self):
+                self.read_count += 1
+                if self.read_count == 1:
+                    return json.dumps({"type": "session.init", "payload": {}})
+                await pull_started.wait()
+                return json.dumps({"type": "session.close", "reason": "test_done"})
+    
+            async def send_json(self, payload):
+                if self.closed:
+                    self.sends_after_close += 1
+                    raise RuntimeError('Cannot call "send" once a close message has been sent.')
+                self.sent.append(payload)
+    
+            async def close(self, **kwargs):
+                self.closed = True
+                release_pull.set()
+                # Deterministically give backend_to_client its pending result
+                # before client_to_backend finishes and the supervisor cancels it.
+                await asyncio.sleep(0)
+    
+        monkeypatch.setattr(worker_module, "BackendRuntimeSession", Runtime)
+        monkeypatch.setattr(worker_module, "create_local_trace", lambda *a: None)
+        monkeypatch.setattr(worker_module, "_REALTIME_ADMISSION_LOCK", asyncio.Lock())
+        monkeypatch.setattr(worker_module, "worker", worker_module.RemoteBackendWorker(
+            backend_server_url="http://backend.test"))
+        monkeypatch.setitem(worker_module.WORKER_CONFIG, "backend_server_url", "http://backend.test")
+        ws = Socket()
+        await asyncio.wait_for(worker_module._handle_remote_backend_runtime_ws(ws, query_mode="audio"), 2)
+        assert [e["type"] for e in ws.sent] == ["session.created", "session.closed"]
+        assert ws.sent[-1]["reason"] == "test_done"
+&gt;       assert ws.sends_after_close == 0
+E       assert 2 == 0
+E        +  where 2 = &lt;tests.test_worker_realtime_unified.test_pending_pull_cannot_send_after_client_terminal.&lt;locals&gt;.scenario.&lt;locals&gt;.Socket object at 0x7f686a28e530&gt;.sends_after_close
+
+tests/test_worker_realtime_unified.py:329: AssertionError</failure></testcase></testsuite></testsuites>

@@ -320,20 +320,31 @@ async def _handle_remote_backend_runtime_ws(
     runtime: Optional[BackendRuntimeSession] = None
     backend_closed = False
     runtime_tasks: List[asyncio.Task] = []
+    send_lock = asyncio.Lock()
+    terminal_sent = False
 
     async def _send_runtime_event(event: Any) -> Dict[str, Any]:
+        nonlocal terminal_sent
         payload = _event_payload(event)
-        send_started_ns = time.monotonic_ns()
-        if trace:
-            trace.emit("frame_send_started", direction="worker_to_gateway", **metadata_from_obj(payload))
-        await ws.send_json(payload)
-        if trace:
-            trace.emit(
-                "frame_send_done",
-                direction="worker_to_gateway",
-                duration_ns=time.monotonic_ns() - send_started_ns,
-                **metadata_from_obj(payload),
-            )
+        # The input task can finish close while the output task is returning
+        # from pull(). Serialize both senders and make the terminal frame a
+        # barrier: no response or duplicate terminal may follow it.
+        async with send_lock:
+            if terminal_sent:
+                return payload
+            send_started_ns = time.monotonic_ns()
+            if trace:
+                trace.emit("frame_send_started", direction="worker_to_gateway", **metadata_from_obj(payload))
+            await ws.send_json(payload)
+            if payload.get("type") == "session.closed":
+                terminal_sent = True
+            if trace:
+                trace.emit(
+                    "frame_send_done",
+                    direction="worker_to_gateway",
+                    duration_ns=time.monotonic_ns() - send_started_ns,
+                    **metadata_from_obj(payload),
+                )
         return payload
 
     try:
