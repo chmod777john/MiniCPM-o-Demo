@@ -449,6 +449,20 @@ async def register_worker(worker_id: str, payload: WorkerRegistrationRequest):
         found = endpoint_registry.find_worker(worker_id)
         if found is not None and found[0] != target:
             raise HTTPException(status_code=409, detail=f"worker {worker_id} 已属于端点 {found[0]}")
+        # Legacy dedicated publishers register only endpoints. The deployment
+        # may explicitly bind that pool to its loaded model, never guess it.
+        publisher_model = os.environ.get("GATEWAY_SINGLE_MODEL_ID", "").strip()
+        if publisher_model:
+            if target != DEFAULT_ENDPOINT:
+                raise HTTPException(status_code=409, detail="Dedicated publisher only accepts the default pool")
+            declared = payload.model_id or payload.model_info.get("model_id") or payload.model_info.get("profile_id")
+            if declared and declared != publisher_model:
+                raise HTTPException(status_code=409, detail="Worker model conflicts with dedicated publisher binding")
+            if not payload.model_info:
+                payload = payload.model_copy(update={
+                    "model_id": publisher_model,
+                    "model_info": {"model_id": publisher_model, "identity_source": "deployment_binding"},
+                })
         model_id = (payload.model_id or getattr(pool, "public_model_id", None)
                     or payload.model_info.get("model_id") or payload.model_info.get("profile_id"))
         if model_id:
@@ -530,7 +544,7 @@ async def _api_worker_passthrough_ws(
         source_mode=source_mode,
     )
     identity["endpoint"] = endpoint_name
-    identity["model_id"] = ws.query_params.get("model")
+    identity["model_id"] = getattr(ws.state, "public_model_id", None) or ws.query_params.get("model")
     trace = create_gateway_trace(identity)
     if trace:
         # Ports connect an opaque TCP bridge to this semantic connection without
@@ -877,7 +891,7 @@ async def _api_worker_passthrough_ws(
                 seq = trace.new_frame_seq("down") if trace else None
                 frame = _as_frame(raw)
                 if frame.get("type") in {"session.created", "session.resumed"}:
-                    frame["model_id"] = ws.query_params.get("model")
+                    frame["model_id"] = getattr(ws.state, "public_model_id", None) or ws.query_params.get("model")
                     raw = json.dumps(frame, ensure_ascii=False)
                 if frame.get("type") == "session.created":
                     ensure_recorder(frame.get("session_id"))
@@ -1876,6 +1890,7 @@ async def realtime_ws(ws: WebSocket):
         await reject("model_not_found", f"Unknown model: {model_id}", 4404)
         return
     pool_name, pool, model = selected
+    ws.state.public_model_id = model["id"]
     if mode not in model["capabilities"]["modes"]:
         await reject("unsupported_mode", f"Unsupported mode for this model: {mode}", 1008)
         return
