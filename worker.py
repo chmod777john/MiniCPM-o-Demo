@@ -32,6 +32,7 @@ from pydantic import BaseModel, Field
 from worker_state import WorkerState, WorkerStatus
 from runtime.protocol import DEFAULT_WORKER_CAPABILITIES
 from runtime.session import BackendRuntimeSession
+from gateway_modules.worker_backend_trace import create_local_trace, metadata_from_obj
 
 logging.basicConfig(
     level=logging.INFO,
@@ -130,6 +131,8 @@ def _init_payload(message: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _event_payload(event: Any) -> Dict[str, Any]:
+    if isinstance(event, dict):
+        return dict(event)
     payload = dict(getattr(event, "payload", {}) or {})
     raw_event = payload.get("event")
     if isinstance(raw_event, dict):
@@ -227,19 +230,40 @@ async def _handle_remote_backend_runtime_ws(
 
     await ws.accept()
     worker.state.status = active_status
+    trace = create_local_trace("worker", ws.query_params.get("trace_id"))
+    if trace:
+        trace.emit("connection_open", direction="gateway_to_worker", mode=mode)
     runtime = BackendRuntimeSession(
         backend_base_url=backend_url,
         mode=mode,
+        trace_id=ws.query_params.get("trace_id"),
+        worker_connection_id=trace.connection_id if trace else None,
     )
     backend_closed = False
 
     async def _send_runtime_event(event: Any) -> Dict[str, Any]:
         payload = _event_payload(event)
+        send_started_ns = time.monotonic_ns()
+        if trace:
+            trace.emit("frame_send_started", direction="worker_to_gateway", **metadata_from_obj(payload))
         await ws.send_json(payload)
+        if trace:
+            trace.emit(
+                "frame_send_done",
+                direction="worker_to_gateway",
+                duration_ns=time.monotonic_ns() - send_started_ns,
+                **metadata_from_obj(payload),
+            )
         return payload
 
     try:
-        first = json.loads(await ws.receive_text())
+        receive_started_ns = time.monotonic_ns()
+        if trace:
+            trace.emit("frame_receive_wait_started", direction="gateway_to_worker")
+        first_raw = await ws.receive_text()
+        first = json.loads(first_raw)
+        if trace:
+            trace.emit("frame_received", direction="gateway_to_worker", duration_ns=time.monotonic_ns() - receive_started_ns, **metadata_from_obj(first))
         first_type = str(first.get("type") or "")
         pending_input: Optional[Dict[str, Any]] = None
 
@@ -253,22 +277,46 @@ async def _handle_remote_backend_runtime_ws(
 
         init_params = dict(init_params)
         init_params.setdefault("mode", mode)
-        init_event = await _send_runtime_event(await runtime.init(init_params))
+        init_started = time.monotonic_ns()
+        if trace:
+            trace.emit("backend_init_started", direction="worker_to_backend")
+        init_event = await runtime.init(init_params)
+        init_payload = _event_payload(init_event)
+        if trace:
+            trace.emit("backend_init_done", direction="worker_to_backend", duration_ns=time.monotonic_ns() - init_started)
+            trace.set_session_id(init_payload.get("session_id"))
+        init_event = await _send_runtime_event(init_event)
         if init_event.get("type") == "session.closed":
             backend_closed = True
             return
 
         if pending_input is not None:
+            push_started = time.monotonic_ns()
+            if trace:
+                trace.emit("backend_push_send_started", direction="worker_to_backend", **metadata_from_obj({"type": "input.append", "input": pending_input}))
             await runtime.push(pending_input)
+            if trace:
+                trace.emit("backend_push_send_done", direction="worker_to_backend", duration_ns=time.monotonic_ns() - push_started, **metadata_from_obj({"type": "input.append", "input": pending_input}))
 
         async def client_to_backend() -> None:
             nonlocal backend_closed
-            async for raw in ws.iter_text():
+            while True:
+                receive_started_ns = time.monotonic_ns()
+                if trace:
+                    trace.emit("frame_receive_wait_started", direction="gateway_to_worker")
+                raw = await ws.receive_text()
                 msg = json.loads(raw)
+                if trace:
+                    trace.emit("frame_received", direction="gateway_to_worker", duration_ns=time.monotonic_ns() - receive_started_ns, **metadata_from_obj(msg))
                 msg_type = str(msg.get("type") or "")
 
                 if msg_type == "input.append":
+                    push_started = time.monotonic_ns()
+                    if trace:
+                        trace.emit("backend_push_send_started", direction="worker_to_backend", **metadata_from_obj(msg))
                     await runtime.push(_input_payload(msg))
+                    if trace:
+                        trace.emit("backend_push_send_done", direction="worker_to_backend", duration_ns=time.monotonic_ns() - push_started, **metadata_from_obj(msg))
                     continue
 
                 if msg_type in {"input.tool_result", "input.tool_result.delta", "input.tool_result.done", "input.standalone_event"}:
@@ -276,7 +324,12 @@ async def _handle_remote_backend_runtime_ws(
                     if not isinstance(payload, dict):
                         payload = {k: v for k, v in msg.items() if k != "type"}
                     payload["type"] = msg_type.replace("input.", "")
+                    push_started = time.monotonic_ns()
+                    if trace:
+                        trace.emit("backend_push_send_started", direction="worker_to_backend", **metadata_from_obj(msg))
                     await runtime.push(payload)
+                    if trace:
+                        trace.emit("backend_push_send_done", direction="worker_to_backend", duration_ns=time.monotonic_ns() - push_started, **metadata_from_obj(msg))
                     continue
 
                 if msg_type == "session.close":
@@ -289,7 +342,7 @@ async def _handle_remote_backend_runtime_ws(
                             "session_id": runtime.session_id,
                             "reason": msg.get("reason", "client_closed"),
                         }
-                    await ws.send_json(close_payload)
+                    await _send_runtime_event(close_payload)
                     await ws.close(code=1000, reason="client_closed")
                     return
 
@@ -298,7 +351,13 @@ async def _handle_remote_backend_runtime_ws(
         async def backend_to_client() -> None:
             nonlocal backend_closed
             while not backend_closed:
+                pull_started = time.monotonic_ns()
+                if trace:
+                    trace.emit("backend_pull_wait_started", direction="backend_to_worker")
                 event = await runtime.pull()
+                event_payload = _event_payload(event)
+                if trace:
+                    trace.emit("backend_pull_done", direction="backend_to_worker", duration_ns=time.monotonic_ns() - pull_started, **metadata_from_obj(event_payload))
                 payload = await _send_runtime_event(event)
                 if payload.get("type") == "session.closed":
                     backend_closed = True
@@ -321,7 +380,7 @@ async def _handle_remote_backend_runtime_ws(
     except Exception as exc:
         logger.error("Remote backend runtime failed: error=%s", exc, exc_info=True)
         try:
-            await ws.send_json({
+            await _send_runtime_event({
                 "type": "session.closed",
                 "session_id": runtime.session_id,
                 "reason": "backend_error",
@@ -341,6 +400,9 @@ async def _handle_remote_backend_runtime_ws(
             await ws.close()
         except Exception:
             pass
+        if trace:
+            trace.emit("connection_close", direction="gateway_to_worker")
+            await trace.close()
 
 
 @app.websocket("/v1/worker/chat")

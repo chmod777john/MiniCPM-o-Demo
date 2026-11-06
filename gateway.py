@@ -68,6 +68,7 @@ from gateway_modules.app_registry import (
     AppsPublicResponse,
     AppsAdminResponse,
 )
+from gateway_modules.network_trace import InputStartWindow, create_gateway_trace, frame_metadata, metadata_from_obj
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -162,6 +163,7 @@ def _identity_dict(
         or ws.cookies.get("page_session_id")
     )
     return {
+        "trace_id": ws.query_params.get("trace_id"),
         "client_id": client_id,
         "page_session_id": page_session_id,
         "client_ip": _client_ip_from_ws(ws),
@@ -520,6 +522,31 @@ async def _api_worker_passthrough_ws(
 
     await ws.accept()
 
+    # Connection identity is carried in the WS query/header context only. It is
+    # never injected into business frames. Trace output is opt-in and fail-open.
+    identity = _identity_dict(
+        ws,
+        source_channel=source_channel,
+        source_mode=source_mode,
+    )
+    identity["endpoint"] = endpoint_name
+    identity["model_id"] = ws.query_params.get("model")
+    trace = create_gateway_trace(identity)
+    if trace:
+        # Ports connect an opaque TCP bridge to this semantic connection without
+        # recording either endpoint's address or any additional business data.
+        client_address = ws.scope.get("client") or (None, None)
+        server_address = ws.scope.get("server") or (None, None)
+        trace.emit(
+            "connection_accepted",
+            client_peer_port=client_address[1],
+            gateway_local_port=server_address[1],
+        )
+    # One input can produce multiple listen/text/audio frames. Keep the first
+    # downstream send start in a bounded, expiring window rather than popping it
+    # after the first output.
+    worker_pending = InputStartWindow()
+
     # 客户端连接从接受起就持续读取，进入队列，排队期间也不停：uvicorn（sansio 实现）收到一条消息后
     # 会暂停读 socket，直到应用 receive()；若排队时不读，客户端的 ping 得不到 pong，排队超过约 40 秒
     # 就会被客户端判为 keepalive 超时断开。排队期间提前发来的消息（如 session.init）按序缓存，
@@ -530,7 +557,19 @@ async def _api_worker_passthrough_ws(
     async def read_client() -> None:
         try:
             async for raw in ws.iter_text():
-                await client_frames.put((time.time(), raw))
+                wall = time.time()
+                mono = time.monotonic_ns()
+                seq = trace.new_frame_seq("up") if trace else None
+                metadata = frame_metadata(raw) if trace else None
+                if trace:
+                    trace.emit(
+                        "ws_frame_received",
+                        direction="up",
+                        mono_ns=mono,
+                        local_frame_seq=seq,
+                        metadata=metadata,
+                    )
+                await client_frames.put((wall, raw, mono, seq, metadata))
         except (WebSocketDisconnect, RuntimeError):
             pass
         finally:
@@ -584,10 +623,27 @@ async def _api_worker_passthrough_ws(
     async def gateway_send(frame: Dict[str, Any]) -> None:
         """网关自己产生的帧(排队/错误/超时):发给客户端并录制。"""
         produced = time.time()
+        produced_mono = time.monotonic_ns()
+        seq = trace.new_frame_seq("down") if trace else None
+        if trace:
+            trace.emit(
+                "ws_frame_send_start",
+                direction="down",
+                mono_ns=produced_mono,
+                local_frame_seq=seq,
+                metadata=metadata_from_obj(frame),
+            )
         sent: Optional[float] = None
         try:
             await ws.send_json(frame)
             sent = time.time()
+            if trace:
+                trace.emit(
+                    "ws_frame_send_done",
+                    direction="down",
+                    mono_ns=time.monotonic_ns(),
+                    local_frame_seq=seq,
+                )
         finally:
             record_or_buffer("down", frame, recv_ts=produced, send_ts=sent, src="gateway")
 
@@ -653,26 +709,32 @@ async def _api_worker_passthrough_ws(
         return ticket, worker
 
     import websockets
-    identity = _identity_dict(
-        ws,
-        source_channel=source_channel,
-        source_mode=source_mode,
-    )
-    identity["endpoint"] = endpoint_name
-    identity["model_id"] = ws.query_params.get("model")
     identity_qs = urlencode({k: v for k, v in identity.items() if v})
 
     # 分到的 Worker 连不上（例如刚挂掉、健康检查还没发现）：标为离线并重新排队一次，
     # 而不是直接让这次会话失败。
     worker_ws = None
     for attempt in range(2):
+        queue_start_mono = time.monotonic_ns()
         acquired = await acquire_worker()
         if acquired is None:
             client_reader.cancel()
+            if trace:
+                await trace.close()
             return
         ticket, worker = acquired
+        if trace:
+            trace.emit(
+                "worker_assigned",
+                direction="internal",
+                mono_ns=time.monotonic_ns(),
+                queue_wait_ns=max(0, time.monotonic_ns() - queue_start_mono),
+            )
         worker.mark_busy(worker_status, request_type, ticket_id=ticket.ticket_id)
         ws_url = f"ws://{worker.host}:{worker.port}{worker_path}?{identity_qs}"
+        connect_start = time.monotonic_ns()
+        if trace:
+            trace.emit("worker_connection_start", direction="internal", mono_ns=connect_start)
         try:
             worker_ws = await websockets.connect(
                 ws_url,
@@ -682,8 +744,22 @@ async def _api_worker_passthrough_ws(
                 # 对端忙于处理时读不到 pong 会被误判超时；存活由每 10 秒的健康检查负责。
                 ping_interval=None,
             )
+            if trace:
+                trace.emit(
+                    "worker_connection_ready",
+                    direction="internal",
+                    mono_ns=time.monotonic_ns(),
+                    duration_ns=time.monotonic_ns() - connect_start,
+                )
             break
         except Exception as exc:
+            if trace:
+                trace.emit(
+                    "worker_connection_failed",
+                    direction="internal",
+                    mono_ns=time.monotonic_ns(),
+                    duration_ns=time.monotonic_ns() - connect_start,
+                )
             logger.warning(
                 "Worker %s unreachable (%s), marking offline; attempt=%d ticket=%s",
                 worker.worker_id, exc, attempt + 1, ticket.ticket_id,
@@ -696,6 +772,8 @@ async def _api_worker_passthrough_ws(
         })
         await ws.close(code=1011, reason="Worker unreachable")
         client_reader.cancel()
+        if trace:
+            await trace.close()
         return
 
     task_start = datetime.now()
@@ -711,6 +789,8 @@ async def _api_worker_passthrough_ws(
 
         def ensure_recorder(session_id: Optional[str]) -> None:
             nonlocal recorder
+            if trace and session_id:
+                trace.set_api_session(session_id)
             if (
                 not recording_enabled
                 or recorder is not None
@@ -758,19 +838,43 @@ async def _api_worker_passthrough_ws(
                 item = await client_frames.get()
                 if item is None:
                     return                      # 客户端断开
-                recv, raw = item
+                recv, raw, recv_mono, seq, metadata = item
                 if input_mode is not None:
                     raw = _stamp_input_mode(raw, input_mode)
+                    if trace:
+                        metadata = dict(metadata or {})
+                        metadata["bytes"] = len(raw) if raw.isascii() else len(raw.encode("utf-8"))
                 sent: Optional[float] = None
+                send_start = time.monotonic_ns()
+                if trace:
+                    trace.emit(
+                        "downstream_send_start",
+                        direction="up",
+                        mono_ns=send_start,
+                        local_frame_seq=seq,
+                        metadata=metadata,
+                        queue_wait_ns=max(0, send_start - recv_mono),
+                    )
                 try:
                     await worker_ws.send(raw)
                     sent = time.time()
+                    if trace:
+                        if metadata.get("related_frame_id"):
+                            worker_pending.put(metadata["related_frame_id"], time.monotonic_ns())
+                        trace.emit(
+                            "downstream_send_done",
+                            direction="up",
+                            mono_ns=time.monotonic_ns(),
+                            local_frame_seq=seq,
+                        )
                 finally:
                     record_or_buffer("up", _as_frame(raw), recv_ts=recv, send_ts=sent, src="client")
 
         async def worker_to_client() -> None:
             async for raw in worker_ws:
                 recv = time.time()
+                recv_mono = time.monotonic_ns()
+                seq = trace.new_frame_seq("down") if trace else None
                 frame = _as_frame(raw)
                 if frame.get("type") in {"session.created", "session.resumed"}:
                     frame["model_id"] = ws.query_params.get("model")
@@ -778,9 +882,43 @@ async def _api_worker_passthrough_ws(
                 if frame.get("type") == "session.created":
                     ensure_recorder(frame.get("session_id"))
                 sent: Optional[float] = None
+                if trace:
+                    metadata = metadata_from_obj(frame, byte_count=len(raw) if isinstance(raw, str) and raw.isascii() else len(raw.encode("utf-8")) if isinstance(raw, str) else len(raw))
+                    trace.emit(
+                        "downstream_frame_received",
+                        direction="down",
+                        mono_ns=recv_mono,
+                        local_frame_seq=seq,
+                        metadata=metadata,
+                    )
+                    related = metadata.get("related_frame_id")
+                    pending_start = worker_pending.get(related, recv_mono)
+                    if pending_start is not None:
+                        trace.emit(
+                            "input_to_worker_output_elapsed",
+                            direction="internal",
+                            mono_ns=recv_mono,
+                            related_frame_id=related,
+                            duration_ns=max(0, recv_mono - pending_start),
+                        )
                 try:
+                    if trace:
+                        send_start = time.monotonic_ns()
+                        trace.emit(
+                            "upstream_send_start",
+                            direction="down",
+                            mono_ns=send_start,
+                            local_frame_seq=seq,
+                        )
                     await ws.send_text(raw if isinstance(raw, str) else raw.decode("utf-8"))
                     sent = time.time()
+                    if trace:
+                        trace.emit(
+                            "upstream_send_done",
+                            direction="down",
+                            mono_ns=time.monotonic_ns(),
+                            local_frame_seq=seq,
+                        )
                 finally:
                     record_or_buffer("down", frame, recv_ts=recv, send_ts=sent, src="worker")
                 if frame.get("type") == "session.closed":
@@ -847,6 +985,8 @@ async def _api_worker_passthrough_ws(
             await ws.close()
         except Exception:
             pass
+        if trace:
+            await trace.close()
 
 # ============ 默认 Ref Audio 分发 ============
 

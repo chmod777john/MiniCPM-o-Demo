@@ -47,6 +47,7 @@ from core.fc_duplex.system_input import (
     FcSystemContentV4Input,
 )
 from py_backend.media import decode_audio_base64, decode_frame_base64_list
+from gateway_modules.worker_backend_trace import LocalNetworkTrace
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,7 @@ class FcDuplexSessionRuntime:
         backend: Any,
         send: _SendCallable,
         on_fatal: Optional[_FatalCallable] = None,
+        trace: Optional[LocalNetworkTrace] = None,
     ) -> None:
         """初始化单个 FC Duplex Session runtime。
 
@@ -118,6 +120,7 @@ class FcDuplexSessionRuntime:
         self.backend = backend
         self._send = send
         self._on_fatal = on_fatal
+        self.trace = trace
         self._response_id: Optional[str] = None
         self._tools: list[OpenAIToolDefinition] = []
         # 客户端提交、等待下一个音频 Unit 注入的事件（工具结果与 standalone 共用，保持到达顺序）。
@@ -138,6 +141,7 @@ class FcDuplexSessionRuntime:
         self._sample_rate = 16000
         self._system_prefill: Optional[Dict[str, Any]] = None
         self._input_queue: asyncio.Queue[Dict[str, Any]] = asyncio.Queue()
+        self._trace_enqueue_ns: Dict[str, int] = {}
         self._seen_input_ids: set[str] = set()
         self._queue_worker: Optional[asyncio.Task[None]] = None
         self._next_input_event = asyncio.Event()
@@ -636,9 +640,29 @@ class FcDuplexSessionRuntime:
         if self._non_spoken_scheduling == "latency":
             while not self._input_queue.empty():
                 with suppress(asyncio.QueueEmpty):
-                    self._input_queue.get_nowait()
+                    dropped = self._input_queue.get_nowait()
                     self._input_queue.task_done()
+                    dropped_id = str(dropped.get("input_id") or "")
+                    self._trace_enqueue_ns.pop(dropped_id, None)
+                    if self.trace:
+                        self.trace.emit(
+                            "input_dropped",
+                            direction="worker_queue",
+                            input_id=dropped_id,
+                            reason="latency_policy",
+                            queue_depth=self._input_queue.qsize(),
+                        )
+        self._trace_enqueue_ns[input_id] = time.monotonic_ns()
+        while len(self._trace_enqueue_ns) > 2048:
+            self._trace_enqueue_ns.pop(next(iter(self._trace_enqueue_ns)))
         await self._input_queue.put(payload)
+        if self.trace:
+            self.trace.emit(
+                "input_enqueued",
+                direction="worker_queue",
+                input_id=input_id,
+                queue_depth=self._input_queue.qsize(),
+            )
         if self._non_spoken_scheduling == "latency" and worker_running:
             self._next_input_event.set()
         if self._queue_worker is None or self._queue_worker.done():
@@ -647,9 +671,19 @@ class FcDuplexSessionRuntime:
     async def _consume_audio_queue(self) -> None:
         while not self._closed:
             payload = await self._input_queue.get()
+            input_id = str(payload.get("input_id") or "")
             try:
                 await self._process_audio_payload(payload)
             except Exception as exc:
+                if self.trace:
+                    self.trace.emit(
+                        "unit_error",
+                        direction="worker_runtime",
+                        input_id=input_id,
+                        unit_index=self._audio_dump_unit_seq,
+                        error_kind=type(exc).__name__,
+                    )
+                self._clear_trace_queue()
                 logger.exception("FC runtime failed to process audio payload")
                 if self._on_fatal is None:
                     raise
@@ -673,8 +707,10 @@ class FcDuplexSessionRuntime:
             无返回值。
         """
 
-        unit_t0 = time.perf_counter()
+        unit_t0_ns = time.monotonic_ns()
         input_id = payload.get("input_id")
+        enqueued_ns = self._trace_enqueue_ns.pop(str(input_id or ""), None)
+        queue_wait_ns = max(0, unit_t0_ns - enqueued_ns) if enqueued_ns is not None else None
         self._response_id = self._response_id or str(payload.get("response_id") or f"resp_{uuid.uuid4().hex[:12]}")
         audio_base64 = _extract_audio_base64(payload)
         self._next_input_event.clear()
@@ -686,6 +722,14 @@ class FcDuplexSessionRuntime:
         sample_rate = int(payload.get("sample_rate") or self._sample_rate)
         unit_index = self._audio_dump_unit_seq
         self._audio_dump_unit_seq += 1
+        if self.trace:
+            self.trace.emit(
+                "unit_started",
+                direction="worker_runtime",
+                input_id=input_id,
+                unit_index=unit_index,
+                queue_wait_ns=queue_wait_ns,
+            )
         self._unit_has_deferred_close = False
         self._unit_non_spoken_end = None
         self._unit_cost_ms = {}
@@ -697,6 +741,9 @@ class FcDuplexSessionRuntime:
                 sample_rate=sample_rate,
             )
 
+        stage_started_ns = time.monotonic_ns()
+        if self.trace:
+            self.trace.emit("unit_stage_started", direction="worker_runtime", stage="prefill", input_id=input_id, unit_index=unit_index)
         prefill = await asyncio.to_thread(
             self.backend.fc_duplex_prefill,
             audio_data=audio_base64,
@@ -704,6 +751,8 @@ class FcDuplexSessionRuntime:
             input_events=input_events or None,
             sample_rate=sample_rate,
         )
+        if self.trace:
+            self.trace.emit("unit_stage_finished", direction="worker_runtime", stage="prefill", input_id=input_id, unit_index=unit_index, duration_ns=time.monotonic_ns() - stage_started_ns)
         self._accumulate_unit_cost("prefill", getattr(prefill, "cost_prefill_ms", None))
         self._accumulate_unit_cost("audio", getattr(prefill, "cost_audio_ms", None))
         self._accumulate_unit_cost("apm", getattr(prefill, "cost_apm_ms", None))
@@ -714,6 +763,9 @@ class FcDuplexSessionRuntime:
             input_id=input_id,
         )
 
+        stage_started_ns = time.monotonic_ns()
+        if self.trace:
+            self.trace.emit("unit_stage_started", direction="worker_runtime", stage="spoken_generate", input_id=input_id, unit_index=unit_index)
         spoken = await asyncio.to_thread(
             self.backend.fc_duplex_spoken_generate,
             max_tokens=self._max_spoken_tokens,
@@ -721,6 +773,8 @@ class FcDuplexSessionRuntime:
             tts_pad_protocol=self._tts_pad_protocol,
             decoding_policy=self._decoding_policy,
         )
+        if self.trace:
+            self.trace.emit("unit_stage_finished", direction="worker_runtime", stage="spoken_generate", input_id=input_id, unit_index=unit_index, duration_ns=time.monotonic_ns() - stage_started_ns)
         # FcSpokenGenerateResult 的 cost_* 是**秒**（与 FcDuplexStepResult.cost_llm_ms 不同单位）
         self._accumulate_unit_cost("spoken", self._seconds_to_ms(getattr(spoken, "cost_llm", None)))
         self._accumulate_unit_cost("tts", self._seconds_to_ms(getattr(spoken, "cost_tts", None)))
@@ -734,8 +788,11 @@ class FcDuplexSessionRuntime:
         )
         if self._audio_dump_session_dir is not None:
             self._maybe_dump_speak_wav(unit_index=unit_index, spoken=spoken)
-        spoken_done_elapsed_ms = (time.perf_counter() - unit_t0) * 1000
+        spoken_done_elapsed_ms = (time.monotonic_ns() - unit_t0_ns) / 1_000_000
 
+        stage_started_ns = time.monotonic_ns()
+        if self.trace:
+            self.trace.emit("unit_stage_started", direction="worker_runtime", stage="non_spoken", input_id=input_id, unit_index=unit_index)
         await self._run_non_spoken_loop(
             input_id=input_id,
             unit_index=unit_index,
@@ -745,9 +802,16 @@ class FcDuplexSessionRuntime:
                 unit_index=unit_index,
             ),
         )
+        if self.trace:
+            self.trace.emit("unit_stage_finished", direction="worker_runtime", stage="non_spoken", input_id=input_id, unit_index=unit_index, duration_ns=time.monotonic_ns() - stage_started_ns)
 
+        stage_started_ns = time.monotonic_ns()
+        if self.trace:
+            self.trace.emit("unit_stage_started", direction="worker_runtime", stage="finalize", input_id=input_id, unit_index=unit_index)
         await asyncio.to_thread(self.backend.fc_duplex_finalize)
         await self._flush_generation_batch()
+        if self.trace:
+            self.trace.emit("unit_stage_finished", direction="worker_runtime", stage="finalize", input_id=input_id, unit_index=unit_index, duration_ns=time.monotonic_ns() - stage_started_ns)
         resume_status_fn = getattr(
             self.backend, "fc_duplex_resume_boundary_status", None
         )
@@ -798,6 +862,14 @@ class FcDuplexSessionRuntime:
             unit_index=unit_index,
             resume=resume_status,
         )
+        if self.trace:
+            self.trace.emit(
+                "unit_finished",
+                direction="worker_runtime",
+                input_id=input_id,
+                unit_index=unit_index,
+                duration_ns=time.monotonic_ns() - unit_t0_ns,
+            )
 
     async def close(self) -> None:
         self._closed = True
@@ -805,8 +877,20 @@ class FcDuplexSessionRuntime:
             self._queue_worker.cancel()
             with suppress(asyncio.CancelledError, Exception):
                 await self._queue_worker
+        self._clear_trace_queue()
         await self._dump_model_trace(reason="session_close")
         await asyncio.to_thread(self.backend.fc_duplex_cleanup)
+
+    def _clear_trace_queue(self) -> None:
+        """Forget queued input timestamps when processing stops or is cancelled."""
+        while True:
+            try:
+                payload = self._input_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            self._input_queue.task_done()
+            self._trace_enqueue_ns.pop(str(payload.get("input_id") or ""), None)
+        self._trace_enqueue_ns.clear()
 
     def _maybe_dump_user_wav(self, *, unit_index: int, samples: Optional[np.ndarray], sample_rate: int) -> None:
         """把这一 unit 的用户输入音频落成 unit_NNNN_user.wav。

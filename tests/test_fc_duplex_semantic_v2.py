@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -20,6 +22,7 @@ from minicpm_o5_sdk.protocols.duplex import (
     O5SpecialTokenRegistry,
 )
 from py_backend.fc_duplex_runtime import FcDuplexSessionRuntime
+from gateway_modules.worker_backend_trace import LocalNetworkTrace
 
 
 class _SemanticV2Backend:
@@ -82,6 +85,125 @@ class _SemanticV2Backend:
 
     def fc_duplex_resume_boundary_status(self) -> dict[str, str]:
         return {"status": "available"}
+
+    def fc_duplex_cleanup(self) -> None:
+        return
+
+
+@pytest.mark.asyncio
+async def test_fc_runtime_trace_records_fake_backend_unit_without_payload(tmp_path) -> None:
+    """The opt-in trace captures CPU fake-backend stages, never input/output media."""
+
+    events: list[dict[str, Any]] = []
+
+    async def send(event_type: str, **fields: Any) -> None:
+        events.append({"type": event_type, **fields})
+
+    trace = LocalNetworkTrace("backend", "trace-test", str(tmp_path))
+    runtime = FcDuplexSessionRuntime(
+        session_id="sess_trace_test",
+        backend=_SemanticV2Backend(),
+        send=send,
+        trace=trace,
+    )
+    # A real FC unit is reached only after session.init/prepare has selected
+    # UnitPolicy and scheduling.  Keep this fake-backend test on that path.
+    await runtime.prepare(
+        {
+            "protocol_version": "4",
+            "system": {"segments": [], "tools": []},
+            "generate_audio": False,
+            "checkpoint_profile_id": "profile_test",
+            "config": {
+                "non_spoken_scheduling": "quality",
+                "non_spoken_budget_while_listening": 30,
+                "non_spoken_budget_while_speaking": 15,
+            },
+        }
+    )
+    await runtime._process_audio_payload(
+        {
+            "input_id": "input_trace_test",
+            "audio_base64": "must-not-be-recorded",
+            "sample_rate": 16000,
+        }
+    )
+    await trace.close()
+
+    trace_path = tmp_path / "backend" / f"{trace.connection_id}.jsonl"
+    records = [json.loads(line) for line in trace_path.read_text().splitlines()]
+    stage_names = {
+        record.get("stage")
+        for record in records
+        if record["event"] in {"unit_stage_started", "unit_stage_finished"}
+    }
+    assert stage_names == {"prefill", "spoken_generate", "non_spoken", "finalize"}
+    assert any(record["event"] == "unit_finished" for record in records)
+    assert all(record.get("input_id") == "input_trace_test" for record in records if record["event"] != "trace_summary")
+    serialized = json.dumps(records)
+    assert "must-not-be-recorded" not in serialized
+    assert "listen" not in serialized
+    # Protocol metadata may contain ``response.output.audio.delta``.  Check
+    # prohibited payload fields directly instead of matching metadata words.
+    forbidden_fields = {
+        "audio_base64",
+        "audio_data",
+        "audio_waveform",
+        "spoken_text_delta",
+        "spoken_full_text",
+        "prompt",
+        "text",
+    }
+    assert all(forbidden_fields.isdisjoint(record) for record in records)
+
+
+@pytest.mark.asyncio
+async def test_fc_runtime_trace_queue_is_cleared_after_backend_error() -> None:
+    class _FailingBackend(_SemanticV2Backend):
+        def fc_duplex_prefill(self, **_: Any) -> Any:
+            raise RuntimeError("fake backend failure")
+
+    fatal_errors: list[Exception] = []
+
+    async def send(_: str, **__: Any) -> None:
+        return
+
+    async def on_fatal(error: Exception) -> None:
+        fatal_errors.append(error)
+
+    runtime = FcDuplexSessionRuntime(
+        session_id="sess_trace_error",
+        backend=_FailingBackend(),
+        send=send,
+        on_fatal=on_fatal,
+    )
+    await runtime.enqueue_audio_input({"input_id": "first", "audio_base64": "a"})
+    await runtime.enqueue_audio_input({"input_id": "second", "audio_base64": "b"})
+    assert runtime._trace_enqueue_ns
+    assert runtime._queue_worker is not None
+    await runtime._queue_worker
+
+    assert fatal_errors and isinstance(fatal_errors[0], RuntimeError)
+    assert runtime._input_queue.empty()
+    assert runtime._trace_enqueue_ns == {}
+
+
+@pytest.mark.asyncio
+async def test_fc_runtime_trace_queue_is_cleared_when_worker_is_cancelled() -> None:
+    runtime = FcDuplexSessionRuntime(
+        session_id="sess_trace_cancel",
+        backend=_SemanticV2Backend(),
+        send=lambda *_args, **_kwargs: None,
+    )
+    await runtime._input_queue.put({"input_id": "pending", "audio_base64": "a"})
+    runtime._trace_enqueue_ns["pending"] = 1
+    blocked = asyncio.Event()
+    runtime._queue_worker = asyncio.create_task(blocked.wait())
+
+    await runtime.close()
+
+    assert runtime._input_queue.empty()
+    assert runtime._trace_enqueue_ns == {}
 
 
 @pytest.mark.asyncio

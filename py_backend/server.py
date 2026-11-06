@@ -35,6 +35,7 @@ from py_backend.chat_util import (
     parse_raw_messages,
     parse_worker_chat_request_message,
 )
+from gateway_modules.worker_backend_trace import create_local_trace, metadata_from_obj
 
 
 logger = logging.getLogger("backend_server")
@@ -214,12 +215,14 @@ class BackendProtocolSession:
         backend: Any,
         ws: WebSocket,
         state: BackendServerState,
+        trace: Any = None,
     ) -> None:
         self.session_id = session_id
         self.mode = mode
         self.backend = backend
         self.ws = ws
         self.state = state
+        self.trace = trace
         self.closed = False
         self.initialized = False
         self._finalize_done = asyncio.Event()
@@ -236,7 +239,21 @@ class BackendProtocolSession:
     async def send(self, event_type: str, **fields: Any) -> None:
         data = {"type": event_type, **{k: v for k, v in fields.items() if v is not None}}
         data["server_send_ts"] = time.time()
+        send_started = time.monotonic_ns()
+        if self.trace:
+            self.trace.emit(
+                "frame_send_started",
+                direction="backend_to_worker",
+                **metadata_from_obj(data),
+            )
         await self.ws.send_json(data)
+        if self.trace:
+            self.trace.emit(
+                "frame_send_done",
+                direction="backend_to_worker",
+                duration_ns=time.monotonic_ns() - send_started,
+                **metadata_from_obj(data),
+            )
 
     async def send_output_delta(self, kind: str, **fields: Any) -> None:
         await self.send("response.output.delta", kind=kind, **fields)
@@ -286,6 +303,7 @@ class BackendProtocolSession:
             backend=self.backend,
             send=self.send,
             on_fatal=self._handle_fc_runtime_fatal,
+            trace=self.trace,
         )
         await self._fc_runtime.resume(params)
         self.initialized = True
@@ -296,6 +314,8 @@ class BackendProtocolSession:
         if not self.initialized:
             raise RuntimeError("session is not initialized")
         payload = _get_input_payload(message)
+        if self.trace:
+            self.trace.emit("input_received", direction="worker_to_backend", **metadata_from_obj(message))
         if self.mode == "turn_based":
             await self._push_turn_based(payload)
             return
@@ -384,6 +404,7 @@ class BackendProtocolSession:
                 backend=self.backend,
                 send=self.send,
                 on_fatal=self._handle_fc_runtime_fatal,
+                trace=self.trace,
             )
             await self._fc_runtime.prepare(params)
             return
@@ -606,19 +627,62 @@ class BackendProtocolSession:
         )
 
     async def _push_full_duplex(self, payload: Dict[str, Any]) -> None:
+        input_id = payload.get("input_id")
+        input_entry_ns = time.monotonic_ns()
+        if self.trace:
+            self.trace.emit(
+                "input_entry",
+                direction="worker_to_backend",
+                input_id=input_id,
+            )
+        lock_wait_started_ns = time.monotonic_ns()
         async with self._op_lock:
+            if self.trace:
+                self.trace.emit(
+                    "input_lock_acquired",
+                    direction="worker_runtime",
+                    input_id=input_id,
+                    duration_ns=time.monotonic_ns() - lock_wait_started_ns,
+                )
             if self._fc_runtime is not None:
                 await self._fc_runtime.push(payload)
                 return
 
+            finalize_wait_started_ns = time.monotonic_ns()
+            if self.trace:
+                self.trace.emit(
+                    "previous_finalize_wait_started",
+                    direction="worker_runtime",
+                    input_id=input_id,
+                )
             await self._wait_finalize()
-            input_id = payload.get("input_id")
+            if self.trace:
+                self.trace.emit(
+                    "previous_finalize_wait_finished",
+                    direction="worker_runtime",
+                    input_id=input_id,
+                    duration_ns=time.monotonic_ns() - finalize_wait_started_ns,
+                )
             audio_base64 = _extract_audio_base64(payload)
             if not audio_base64:
                 raise RuntimeError("full_duplex input requires audio")
 
+            decode_started_ns = time.monotonic_ns()
+            if self.trace:
+                self.trace.emit(
+                    "input_decode_started",
+                    direction="worker_runtime",
+                    input_id=input_id,
+                )
             audio_waveform = decode_audio_base64(audio_base64)
             decoded_frames = decode_frame_base64_list(_extract_frame_base64_list(payload))
+            if self.trace:
+                self.trace.emit(
+                    "input_decode_finished",
+                    direction="worker_runtime",
+                    input_id=input_id,
+                    duration_ns=time.monotonic_ns() - decode_started_ns,
+                )
             hints = _first_dict(payload.get("hints"))
             force_listen = bool(_coalesce(payload.get("force_listen"), hints.get("force_listen"), default=False))
             raw_slices = _coalesce(payload.get("max_slice_nums"), hints.get("max_slice_nums"))
@@ -628,18 +692,75 @@ class BackendProtocolSession:
 
             t0 = time.perf_counter()
 
-            def _duplex_step() -> tuple[Any, float, Dict[str, Any], Dict[str, Any]]:
-                prefill_t0 = time.perf_counter()
+            def _duplex_step() -> tuple[Any, int, int, int, int, Dict[str, Any], Dict[str, Any]]:
+                prefill_started_ns = time.monotonic_ns()
                 prefill_result = self.backend.duplex_prefill(
                     audio_waveform=audio_waveform,
                     frame_list=decoded_frames.frame_list,
                     max_slice_nums=max_slice_nums,
                 )
-                prefill_ms = (time.perf_counter() - prefill_t0) * 1000
+                prefill_finished_ns = time.monotonic_ns()
+                generate_started_ns = prefill_finished_ns
                 result = self.backend.duplex_generate(force_listen=force_listen)
-                return result, prefill_ms, prefill_result, self._safe_metrics()
+                generate_finished_ns = time.monotonic_ns()
+                return (
+                    result,
+                    prefill_started_ns,
+                    prefill_finished_ns,
+                    generate_started_ns,
+                    generate_finished_ns,
+                    prefill_result,
+                    self._safe_metrics(),
+                )
 
-            result, prefill_ms, prefill_result, backend_metrics = await asyncio.to_thread(_duplex_step)
+            (
+                result,
+                prefill_started_ns,
+                prefill_finished_ns,
+                generate_started_ns,
+                generate_finished_ns,
+                prefill_result,
+                backend_metrics,
+            ) = await asyncio.to_thread(_duplex_step)
+            prefill_ms = (prefill_finished_ns - prefill_started_ns) / 1_000_000
+            if self.trace:
+                self.trace.emit(
+                    "unit_stage_started",
+                    direction="worker_runtime",
+                    stage="duplex_prefill",
+                    input_id=input_id,
+                    mono_ns=prefill_started_ns,
+                )
+                self.trace.emit(
+                    "unit_stage_finished",
+                    direction="worker_runtime",
+                    stage="duplex_prefill",
+                    input_id=input_id,
+                    mono_ns=prefill_finished_ns,
+                    duration_ns=prefill_finished_ns - prefill_started_ns,
+                )
+                self.trace.emit(
+                    "unit_stage_started",
+                    direction="worker_runtime",
+                    stage="duplex_generate",
+                    input_id=input_id,
+                    mono_ns=generate_started_ns,
+                )
+                self.trace.emit(
+                    "unit_stage_finished",
+                    direction="worker_runtime",
+                    stage="duplex_generate",
+                    input_id=input_id,
+                    mono_ns=generate_finished_ns,
+                    duration_ns=generate_finished_ns - generate_started_ns,
+                )
+                self.trace.emit(
+                    "input_backend_returned",
+                    direction="worker_runtime",
+                    input_id=input_id,
+                    mono_ns=generate_finished_ns,
+                    duration_ns=generate_finished_ns - input_entry_ns,
+                )
             wall_clock_ms = (time.perf_counter() - t0) * 1000
             metrics = _result_metrics(result, backend_metrics)
             metrics["prefill_ms"] = round(prefill_ms, 1)
@@ -653,6 +774,14 @@ class BackendProtocolSession:
                     metrics["vision_tokens"] = int(n_vision_images) * 64
 
             if result.is_listen:
+                output_send_started_ns = time.monotonic_ns()
+                if self.trace:
+                    self.trace.emit(
+                        "output_send_started",
+                        direction="backend_to_worker",
+                        stage="output_send",
+                        input_id=input_id,
+                    )
                 await self.send_output_delta(
                     "listen",
                     session_id=self.session_id,
@@ -660,6 +789,14 @@ class BackendProtocolSession:
                     input_id=input_id,
                     metrics=metrics,
                 )
+                if self.trace:
+                    self.trace.emit(
+                        "output_send_finished",
+                        direction="backend_to_worker",
+                        stage="output_send",
+                        input_id=input_id,
+                        duration_ns=time.monotonic_ns() - output_send_started_ns,
+                    )
                 self._active_response_id = None
                 self._schedule_finalize(input_id=input_id)
                 return
@@ -668,6 +805,14 @@ class BackendProtocolSession:
                 self._active_response_id = str(payload.get("response_id") or f"resp_{uuid.uuid4().hex[:12]}")
 
             if result.text:
+                output_send_started_ns = time.monotonic_ns()
+                if self.trace:
+                    self.trace.emit(
+                        "output_send_started",
+                        direction="backend_to_worker",
+                        stage="output_send",
+                        input_id=input_id,
+                    )
                 await self.send_output_delta(
                     "text",
                     session_id=self.session_id,
@@ -676,7 +821,23 @@ class BackendProtocolSession:
                     text=result.text,
                     metrics=metrics,
                 )
+                if self.trace:
+                    self.trace.emit(
+                        "output_send_finished",
+                        direction="backend_to_worker",
+                        stage="output_send",
+                        input_id=input_id,
+                        duration_ns=time.monotonic_ns() - output_send_started_ns,
+                    )
             if result.audio_data:
+                output_send_started_ns = time.monotonic_ns()
+                if self.trace:
+                    self.trace.emit(
+                        "output_send_started",
+                        direction="backend_to_worker",
+                        stage="output_send",
+                        input_id=input_id,
+                    )
                 await self.send_output_delta(
                     "audio",
                     session_id=self.session_id,
@@ -685,7 +846,23 @@ class BackendProtocolSession:
                     audio=result.audio_data,
                     metrics=metrics,
                 )
+                if self.trace:
+                    self.trace.emit(
+                        "output_send_finished",
+                        direction="backend_to_worker",
+                        stage="output_send",
+                        input_id=input_id,
+                        duration_ns=time.monotonic_ns() - output_send_started_ns,
+                    )
             if result.end_of_turn:
+                output_send_started_ns = time.monotonic_ns()
+                if self.trace:
+                    self.trace.emit(
+                        "output_send_started",
+                        direction="backend_to_worker",
+                        stage="output_send",
+                        input_id=input_id,
+                    )
                 await self.send_output_delta(
                     "listen",
                     session_id=self.session_id,
@@ -693,6 +870,14 @@ class BackendProtocolSession:
                     input_id=input_id,
                     metrics=metrics,
                 )
+                if self.trace:
+                    self.trace.emit(
+                        "output_send_finished",
+                        direction="backend_to_worker",
+                        stage="output_send",
+                        input_id=input_id,
+                        duration_ns=time.monotonic_ns() - output_send_started_ns,
+                    )
                 self._active_response_id = None
 
             self._schedule_finalize(input_id=input_id)
@@ -719,12 +904,31 @@ class BackendProtocolSession:
 
         async def _run() -> None:
             try:
+                finalize_started_ns = time.monotonic_ns()
+                if self.trace:
+                    self.trace.emit(
+                        "unit_stage_started",
+                        direction="worker_runtime",
+                        stage="duplex_finalize",
+                        input_id=input_id,
+                        mono_ns=finalize_started_ns,
+                    )
                 finalize_start = time.perf_counter()
                 def finish():
                     self.backend.duplex_finalize()
                     read = getattr(self.backend, "ordinary_unit_metrics", None)
                     return read() if read is not None else {}
                 metrics = await asyncio.to_thread(finish)
+                finalize_finished_ns = time.monotonic_ns()
+                if self.trace:
+                    self.trace.emit(
+                        "unit_stage_finished",
+                        direction="worker_runtime",
+                        stage="duplex_finalize",
+                        input_id=input_id,
+                        mono_ns=finalize_finished_ns,
+                        duration_ns=finalize_finished_ns - finalize_started_ns,
+                    )
                 metrics["finalize_ms"] = round((time.perf_counter() - finalize_start) * 1000, 3)
                 await self.send("response.metrics", session_id=self.session_id,
                                 input_id=input_id, unit_finalized=True, **metrics)
@@ -786,9 +990,18 @@ async def backend_ws(ws: WebSocket) -> None:
         return
 
     await ws.accept()
+    trace = create_local_trace("backend", ws.query_params.get("trace_id"))
+    worker_connection_id = ws.query_params.get("worker_connection_id")
+    if trace:
+        trace.emit("connection_open", direction="worker_to_backend", worker_connection_id=worker_connection_id)
     session: Optional[BackendProtocolSession] = None
     try:
+        receive_started_ns = time.monotonic_ns()
+        if trace:
+            trace.emit("frame_receive_wait_started", direction="worker_to_backend")
         first = json.loads(await ws.receive_text())
+        if trace:
+            trace.emit("frame_received", direction="worker_to_backend", duration_ns=time.monotonic_ns() - receive_started_ns, **metadata_from_obj(first))
         first_type = _message_type(first)
         if first_type not in {"session.init", "session.resume"}:
             raise RuntimeError("first message must be session.init or session.resume")
@@ -807,7 +1020,10 @@ async def backend_ws(ws: WebSocket) -> None:
             backend=_backend,
             ws=ws,
             state=_server_state,
+            trace=trace,
         )
+        if trace:
+            trace.set_session_id(session_id)
         await _server_state.register(session)
         if first_type == "session.resume":
             await session.resume(params)
@@ -815,7 +1031,12 @@ async def backend_ws(ws: WebSocket) -> None:
             await session.init(params)
 
         while not session.closed:
+            receive_started_ns = time.monotonic_ns()
+            if trace:
+                trace.emit("frame_receive_wait_started", direction="worker_to_backend")
             message = json.loads(await ws.receive_text())
+            if trace:
+                trace.emit("frame_received", direction="worker_to_backend", duration_ns=time.monotonic_ns() - receive_started_ns, **metadata_from_obj(message))
             msg_type = _message_type(message)
             if msg_type == "input.append":
                 await session.push(message)
@@ -853,6 +1074,10 @@ async def backend_ws(ws: WebSocket) -> None:
         else:
             with suppress(Exception):
                 await ws.close(code=1011, reason="backend_error")
+    finally:
+        if trace:
+            trace.emit("connection_close", direction="worker_to_backend")
+            await trace.close()
 
 
 @app.post("/sessions/{session_id}/close")

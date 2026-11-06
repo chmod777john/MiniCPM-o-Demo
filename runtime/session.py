@@ -46,11 +46,15 @@ class BackendRuntimeSession:
         backend_base_url: str,
         mode: str,
         session_id: Optional[str] = None,
+        trace_id: Optional[str] = None,
+        worker_connection_id: Optional[str] = None,
     ) -> None:
         self.backend = RemoteBackendSession(
             base_url=backend_base_url,
             mode=mode,
             session_id=session_id,
+            trace_id=trace_id,
+            worker_connection_id=worker_connection_id,
         )
 
     @property
