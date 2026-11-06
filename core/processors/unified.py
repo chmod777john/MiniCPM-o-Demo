@@ -112,6 +112,7 @@ import os
 import time
 import logging
 import base64
+import io
 import hashlib
 import importlib
 
@@ -1469,10 +1470,55 @@ class FcDuplexView:
 
     @staticmethod
     def _audio_from_base64(audio_data: Optional[str]) -> Optional[np.ndarray]:
+        """Decode an FC unit audio payload to 16 kHz mono float32 samples.
+
+        Protocol v5 sends base64 WAV bytes. Earlier local clients sent the raw
+        little-endian float32 PCM samples. Detect the RIFF/WAVE container before
+        falling back to PCM so WAV headers and encoded samples are never
+        interpreted as float values.
+        """
+
         if not audio_data:
             return None
-        audio_bytes = base64.b64decode(audio_data)
-        return np.frombuffer(audio_bytes, dtype=np.float32)
+        try:
+            audio_bytes = base64.b64decode(audio_data, validate=True)
+        except (ValueError, TypeError) as exc:
+            raise ValueError("FC audio_data is not valid base64") from exc
+        if not audio_bytes:
+            raise ValueError("FC audio_data decoded to an empty payload")
+
+        if audio_bytes[:4] == b"RIFF" and audio_bytes[8:12] == b"WAVE":
+            import soundfile as sf
+
+            try:
+                with sf.SoundFile(io.BytesIO(audio_bytes)) as handle:
+                    if handle.samplerate != 16_000:
+                        raise ValueError(
+                            f"FC WAV audio must be 16000 Hz, got {handle.samplerate}"
+                        )
+                    if handle.channels != 1:
+                        raise ValueError(
+                            f"FC WAV audio must be mono, got {handle.channels} channels"
+                        )
+                    encoded = handle.read(dtype="float32", always_2d=True)
+            except ValueError:
+                raise
+            except Exception as exc:
+                raise ValueError(f"FC audio_data is not a readable WAV: {exc}") from exc
+            waveform = np.ascontiguousarray(encoded[:, 0], dtype=np.float32)
+        else:
+            if len(audio_bytes) % np.dtype(np.float32).itemsize:
+                raise ValueError(
+                    "FC audio_data is neither WAV nor raw float32 PCM "
+                    f"(byte length {len(audio_bytes)})"
+                )
+            waveform = np.frombuffer(audio_bytes, dtype=np.float32).copy()
+
+        if waveform.size == 0:
+            raise ValueError("FC audio_data contains no samples")
+        if not np.isfinite(waveform).all():
+            raise ValueError("FC audio_data contains non-finite samples")
+        return waveform
 
     @staticmethod
     def _non_spoken_generation_flag(data: dict) -> NonSpokenStepGenerationFlag:

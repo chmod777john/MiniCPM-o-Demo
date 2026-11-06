@@ -144,6 +144,7 @@ class FcDuplexSessionRuntime:
         self._trace_enqueue_ns: Dict[str, int] = {}
         self._seen_input_ids: set[str] = set()
         self._queue_worker: Optional[asyncio.Task[None]] = None
+        self._queue_lock = asyncio.Lock()
         self._next_input_event = asyncio.Event()
         self._closed = False
         self._current_block_id: Optional[str] = None
@@ -665,8 +666,12 @@ class FcDuplexSessionRuntime:
             )
         if self._non_spoken_scheduling == "latency" and worker_running:
             self._next_input_event.set()
-        if self._queue_worker is None or self._queue_worker.done():
-            self._queue_worker = asyncio.create_task(self._consume_audio_queue())
+        # Serialize consumer startup with the consumer's exit check.  Without
+        # this, an input arriving after the queue is observed empty but before
+        # the old task is marked done can be left in the queue with no owner.
+        async with self._queue_lock:
+            if self._queue_worker is None or self._queue_worker.done():
+                self._queue_worker = asyncio.create_task(self._consume_audio_queue())
 
     async def _consume_audio_queue(self) -> None:
         while not self._closed:
@@ -695,7 +700,10 @@ class FcDuplexSessionRuntime:
             finally:
                 self._input_queue.task_done()
             if self._input_queue.empty():
-                return
+                async with self._queue_lock:
+                    if self._input_queue.empty():
+                        self._queue_worker = None
+                        return
 
     async def _process_audio_payload(self, payload: Dict[str, Any]) -> None:
         """处理一个输入 Unit，并按 spoken 状态执行对应 non-spoken policy。

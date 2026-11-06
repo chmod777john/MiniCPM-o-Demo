@@ -257,7 +257,10 @@ class FcDuplexPrefillRequest(BaseModel):
     """Prefill one FC duplex unit with user input and external events."""
 
     audio_path: Optional[str] = Field(None, description="Audio file path")
-    audio_data: Optional[str] = Field(None, description="Base64 float32 PCM audio")
+    audio_data: Optional[str] = Field(
+        None,
+        description="Base64 WAV audio; legacy float32 PCM is also accepted",
+    )
     frame_list: Optional[List[Any]] = Field(None, description="Optional video/image frames")
     tool_responses: Optional[List[FcToolResponse]] = Field(
         None,
@@ -522,7 +525,10 @@ class FcDuplexOfflineInput(BaseModel):
         description="独立 Token2Wav 提示音频；generate_audio=True 时必须提供",
     )
     user_audio_path: Optional[str] = Field(None, description="Input audio file path")
-    audio_data: Optional[str] = Field(None, description="Base64 float32 PCM audio")
+    audio_data: Optional[str] = Field(
+        None,
+        description="Base64 WAV audio; legacy float32 PCM is also accepted",
+    )
     unit_audio_chunks: Optional[List[Any]] = Field(
         None,
         description="Optional pre-scheduled per-unit float32 audio chunks; used by train-data arrangement scheduling",
