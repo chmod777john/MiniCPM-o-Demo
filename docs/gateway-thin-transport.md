@@ -42,9 +42,16 @@ contradictory turn-based/full-duplex declarations. It maps public spellings to
 the backend runtime internally. Gateway does not fill `input_mode`, rename an
 API or modify `session.created` model fields.
 
-For the current FC protocol, the client supplies `protocol_version="5"` and
-`input_mode="audio"` for audio, or `input_mode="omni"` with URL `mode=video` for
-video. Protocol 5 video uses one frame per 1-second input unit. Prompt, tool and
+Public clients specify URL `mode=chat|audio|video`; the Worker derives backend
+runtime mode and `input_mode="audio"` or `input_mode="omni"`. Repeating input
+mode in the public payload is unnecessary. Historical payload mode/input_mode
+fields remain accepted when consistent with the URL; an audio/video conflict
+ends with `input_mode_error` before backend creation. The historical URL `omni`
+alias and direct payload-only Worker clients remain compatible.
+
+For FC, the client still supplies `protocol_version="5"` and its FC enablement
+and business settings in `session.init.payload`. Protocol 5 video uses one
+frame per 1-second input unit. Prompt, tool and
 generation fields remain inside `session.init.payload`. Existing iter1275
 quality scheduling and legacy TTS pad semantics must be kept in deployment
 profiles; this candidate does not silently switch to the iter500 defaults.
@@ -85,7 +92,7 @@ explicit loss/cap summaries; missing terminal summaries mean incomplete evidence
 EA registration/discovery and MAP browser authentication stay platform concerns.
 MAP currently selects its endpoint by `model`, allows `mode=chat/audio/video`,
 and drops arbitrary query parameters while preserving WS business frames.
-Keeping URL `model`/`mode` and payload-owned input settings is compatible with
+Keeping URL `model`/`mode` and payload-owned business settings is compatible with
 that behavior. Direct browser LIS cannot set an arbitrary Bearer header; CDP
 header injection is diagnostic evidence, not a general browser auth solution.
 

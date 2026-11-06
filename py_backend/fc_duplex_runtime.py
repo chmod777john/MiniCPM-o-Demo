@@ -1702,8 +1702,8 @@ class InputModeError(RuntimeError):
 def _resolve_input_mode(params: Dict[str, Any], *, protocol_version: str) -> str:
     """确定会话输入模式。
 
-    v5:必须有 ``payload.input_mode``(端点网关按 URL ``?mode=`` 写入),取值 audio / omni;
-    网关发现客户端自填的值与 URL 冲突时写的是 ``input_mode_conflict``,这里直接报错。
+    v5:backend内部必须有 ``input_mode``(Worker按公开URL audio/video推导),取值audio/omni。
+    Gateway不改写业务帧。历史 ``input_mode_conflict`` 标记仍明确报错。
     v4 / v3:只有音频,恒为 audio(评测客户端仍发 v4)。
     """
 
@@ -1719,7 +1719,7 @@ def _resolve_input_mode(params: Dict[str, Any], *, protocol_version: str) -> str
         return "audio"
     if mode not in ("audio", "omni"):
         raise InputModeError(
-            f"protocol_version=5 需要 input_mode 为 audio / omni(连接地址 ?mode=audio|omni),收到 {mode!r}"
+            f"protocol_version=5 backend需要 input_mode 为 audio / omni(公开连接地址 ?mode=audio|video),收到 {mode!r}"
         )
     return mode
 
@@ -1729,7 +1729,7 @@ def _validate_unit_frames(input_mode: str, frames: Optional[list]) -> None:
 
     count = len(frames or [])
     if input_mode == "audio" and count:
-        raise InputModeError(f"audio 模式不接受视频帧,本次 input.append 带了 {count} 帧;要传视频请用 ?mode=omni")
+        raise InputModeError(f"audio 模式不接受视频帧,本次 input.append 带了 {count} 帧;要传视频请用 ?mode=video")
     if input_mode == "omni" and count != 1:
         raise InputModeError(f"omni 模式每个 input.append 必须恰好带 1 帧视频(input.video_frames),本次 {count} 帧")
 

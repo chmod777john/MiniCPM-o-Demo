@@ -7,7 +7,7 @@ backends.
 
 The worker exposes one realtime endpoint for turn-based chat and duplex requests:
 
-- `/v1/realtime`：Worker 根据 `session.init.payload.mode` / `input_mode` / query `mode` 内部选择 turn-based 或 full-duplex。
+- `/v1/realtime`：公开 URL `mode=chat/audio/video`；Worker 推导内部运行模式与 input_mode，并检查兼容 payload 声明一致，历史无 URL 客户端仍可用 payload 模式。
 
 Public clients may enter through the Gateway at `/v1/realtime`. After Worker
 assignment, the Gateway forwards realtime frames without splitting chat/duplex

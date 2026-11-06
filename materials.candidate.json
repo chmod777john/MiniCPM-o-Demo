@@ -26,6 +26,7 @@
     "report": "docs/unified-materials-20261106.md",
     "cpu_junit": "evidence/20261106-unified-materials/unified-demo-cpu-junit.xml",
     "worker_final_junit": "evidence/20261106-unified-materials/worker-lifecycle-junit.xml",
+    "url_mode_worker_junit": "evidence/20261106-unified-materials/url-mode-worker-junit.xml",
     "accel_junit": "evidence/20261106-unified-materials/backend-contract-junit.xml",
     "real_gpu_three_channel_acceptance": false
   }

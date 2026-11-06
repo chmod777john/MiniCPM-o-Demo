@@ -1,6 +1,6 @@
 """协议 v5:端点会话分 audio / omni 两种输入模式。
 
-- 模式由连接地址 ``?mode=audio|omni`` 决定,网关写进 ``session.init.payload.input_mode``;
+- 模式由连接地址 ``?mode=audio|video`` 决定,Worker转为内部input_mode,Gatway原样转发;
 - audio:每个 input.append 不得带视频帧;omni:每个 input.append 必须恰好 1 帧;不合规直接让会话报错结束;
 - v4 / v3 客户端(评测)只有 audio。
 
@@ -69,6 +69,21 @@ async def test_v5_input_mode_reaches_backend_and_session_config(mode: str) -> No
     await runtime.prepare(_payload(protocol_version="5", input_mode=mode))
     assert backend.prepare_fields["input_mode"] == mode
     assert runtime.session_config["input_mode"] == mode
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("url_mode", "input_mode"), [("audio", "audio"), ("video", "omni")])
+async def test_worker_url_only_modality_survives_actual_fc_prepare(url_mode, input_mode):
+    from worker import _resolve_runtime_init
+
+    original = _payload(protocol_version="5", fc_duplex=True)
+    mode, prepared = _resolve_runtime_init({"type": "session.init", "payload": original}, url_mode)
+    assert mode == "full_duplex" and "input_mode" not in original
+    backend = _Backend()
+    runtime = _runtime(backend)
+    await runtime.prepare(prepared)
+    assert backend.prepare_fields["input_mode"] == input_mode
+    assert runtime.session_config["input_mode"] == input_mode
 
 
 @pytest.mark.asyncio

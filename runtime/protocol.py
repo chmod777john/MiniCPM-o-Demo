@@ -8,8 +8,8 @@ from typing import Dict, List
 API_PROTOCOL_VERSION = "5"
 """公开 Realtime API 的现行协议版本（见 docs/fc-duplex/semantic-realtime-api-v5.md）。"""
 
-API_INPUT_MODES = ("audio", "omni")
-"""端点会话的两种输入模式,由 URL ``?mode=`` 决定:audio 只送音频;omni 每个 Unit 必须带一帧视频。"""
+API_INPUT_MODES = ("audio", "video", "omni")
+"""公开audio/video,omni为历史URL别名;Worker内部input_mode仍为audio/omni。"""
 
 DEFAULT_WORKER_CAPABILITIES: List[str] = [
     "chat",
@@ -32,4 +32,3 @@ REQUEST_CAPABILITY_MAP: Dict[str, str] = {
 
 def capability_for_request(request_type: str) -> str:
     return REQUEST_CAPABILITY_MAP.get(request_type, request_type)
-

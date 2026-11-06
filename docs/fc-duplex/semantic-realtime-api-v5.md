@@ -11,7 +11,7 @@
   | 模式 | 连接地址 | 每个 Unit 你要发的 |
   |---|---|---|
   | **audio** | `…/v1/realtime?mode=audio` | 1 秒用户音频；**不能**带视频帧 |
-  | **omni** | `…/v1/realtime?mode=omni` | 1 秒用户音频 + **恰好 1 帧**画面（这 1 秒结束时的那一帧） |
+  | **video** | `…/v1/realtime?mode=video` | 1 秒用户音频 + **恰好 1 帧**画面（这 1 秒结束时的那一帧） |
 
   用哪种由你决定；模型是否训过视觉见 `/v1/info` 的 `model`。
 - 同一端点背后可能有多个 Worker；忙不过来时你会先排队，排到后自动开始。
@@ -29,7 +29,7 @@ GET <端点>/v1/info
   "endpoint": "mergeall",
   "protocol_version": "5",
   "realtime_path": "/e/mergeall/v1/realtime?mode=audio",
-  "realtime_paths": {"audio": "/e/mergeall/v1/realtime?mode=audio", "omni": "/e/mergeall/v1/realtime?mode=omni"},
+  "realtime_paths": {"audio": "/e/mergeall/v1/realtime?mode=audio", "video": "/e/mergeall/v1/realtime?mode=video", "omni": "/e/mergeall/v1/realtime?mode=omni"},
   "available_workers": 1,
   "queue_length": 0,
   "workers": [
@@ -63,10 +63,10 @@ GET <端点>/v1/info
 
 ```text
 wss://<host>:<port>/e/<端点名>/v1/realtime?mode=audio     # 纯音频
-wss://<host>:<port>/e/<端点名>/v1/realtime?mode=omni      # 音频 + 每秒一帧画面
+wss://<host>:<port>/e/<端点名>/v1/realtime?mode=video     # 音频 + 每秒一帧画面
 ```
 
-`mode` 必填，只能是 `audio` 或 `omni`；缺省或其它值（包括旧的 `video`）WebSocket 以关闭码 `1008` 关闭。
+新客户端使用 `mode=audio` 或 `mode=video`；历史 `mode=omni` 作为视频别名保留。主模型入口为 `/v1/realtime?model=<model-id>&mode=chat|audio|video`，其中 `chat` 属于普通单工，本章描述全双工 FC。缺省或不支持的 mode 会被拒绝。
 
 连上后服务端可能先发排队事件，再发 `session.queue_done` 表示已分到 Worker：
 
@@ -86,7 +86,6 @@ wss://<host>:<port>/e/<端点名>/v1/realtime?mode=omni      # 音频 + 每秒�
 {
   "type": "session.init",
   "payload": {
-    "mode": "full_duplex",
     "fc_duplex": true,
     "protocol_version": "5",
     "system": {
@@ -109,8 +108,9 @@ wss://<host>:<port>/e/<端点名>/v1/realtime?mode=omni      # 音频 + 每秒�
 }
 ```
 
-不需要在 `payload` 里写输入模式：服务端按连接地址的 `mode` 自动补上 `input_mode`。
+不需要在 `payload` 里写 `mode` 或 `input_mode`：Worker 按连接地址的 `mode` 推导内部运行模式（`turn_based` / `full_duplex`）与输入模式（`audio` / `omni`）。Gateway 原样转发业务帧。
 你若自己写了 `input_mode` 且与地址不一致，会话以 `input_mode_error` 结束（见第 7 节）。
+`fc_duplex` 是是否启用 FC 的独立开关，仍位于 `session.init.payload`，与 URL 的 chat/audio/video 不是同一含义。
 
 ### 3.1 system 与参考音频的格式
 
@@ -286,7 +286,7 @@ response.unit.started
 import asyncio, base64, json, ssl
 import numpy as np, soundfile as sf, websockets
 
-ENDPOINT = "wss://<host>:<port>/e/<端点名>/v1/realtime?mode=audio"   # omni:改 mode=omni,并给每个 input 加 video_frames
+ENDPOINT = "wss://<host>:<port>/e/<端点名>/v1/realtime?mode=audio"   # video:改 mode=video,并给每个 input 加 video_frames
 
 def wav_b64(path):                                 # session.init 里的音频：整个 WAV 文件
     return base64.b64encode(open(path, "rb").read()).decode()

@@ -285,6 +285,7 @@ def test_info_is_public_and_hides_worker_addresses(gw: TestClient) -> None:
         body = r.json()
         assert body["protocol_version"] == "4" and body["available_workers"] == 1
         assert body["realtime_paths"] == {"audio": "/v1/realtime?model=model-a&mode=audio",
+                                          "video": "/v1/realtime?model=model-a&mode=video",
                                           "omni": "/v1/realtime?model=model-a&mode=omni"}
         assert body["models"] == [{"model": {"profile_id": "model-a", "model_family": "o5",
                                              "session_defaults": {"tts_pad_protocol": "revised"}},
@@ -427,6 +428,18 @@ def test_video_keeps_explicit_omni_init_for_map(gw: TestClient) -> None:
         ws.send_json({"type": "session.close"})
         _until(ws, "session.closed")
         cm.__exit__(None, None, None)
+
+
+def test_named_video_alias_stays_an_opaque_gateway_route(gw):
+    with _FakeWorker("A") as a:
+        _register(gw, "alpha", "wa", a.port)
+        with gw.websocket_connect("/e/alpha/v1/realtime?mode=video") as ws:
+            ws.send_json({"type": "session.init", "payload": {"protocol_version": "5"}})
+            created = _until(ws, "session.created")[-1]
+            assert created["transport_mode"] == "video"
+            assert created["received_payload"] == {"protocol_version": "5"}
+            ws.send_json({"type": "session.close"})
+            _until(ws, "session.closed")
 
 
 def test_dedicated_default_preserves_resolved_model_identity(gw: TestClient, monkeypatch) -> None:

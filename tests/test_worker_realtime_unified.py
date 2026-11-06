@@ -104,6 +104,19 @@ def test_session_mode_payload_precedence_and_default() -> None:
     ) == "full_duplex"
 
 
+@pytest.mark.parametrize(("url_mode", "runtime_mode", "input_mode"), [
+    ("chat", "turn_based", None), ("audio", "full_duplex", "audio"),
+    ("video", "full_duplex", "omni"), ("omni", "full_duplex", "omni"),
+])
+def test_url_mode_alone_builds_backend_fields(url_mode, runtime_mode, input_mode):
+    original = {"type": "session.init", "payload": {"protocol_version": "5"}}
+    mode, prepared = worker_module._resolve_runtime_init(original, url_mode)
+    assert mode == runtime_mode
+    assert prepared["mode"] == runtime_mode
+    assert prepared.get("input_mode") == input_mode
+    assert original["payload"] == {"protocol_version": "5"}
+
+
 def test_conflicting_modes_are_rejected() -> None:
     with pytest.raises(RuntimeError, match="conflicting session modes"):
         worker_module._resolve_runtime_mode(
@@ -228,3 +241,25 @@ def test_one_active_session_rejects_second_and_recovers(worker_client):
         assert next_session.receive_json()["type"] == "session.created"
         next_session.send_json({"type": "session.close"})
         next_session.receive_json()
+
+
+@pytest.mark.parametrize(("url_mode", "input_mode"), [("audio", "audio"), ("video", "omni")])
+def test_url_only_audio_video_reaches_runtime(worker_client, url_mode, input_mode):
+    with worker_client.websocket_connect(f"/v1/realtime?mode={url_mode}") as ws:
+        ws.send_json({"type": "session.init", "payload": {"protocol_version": "5", "fc_duplex": True}})
+        assert ws.receive_json()["type"] == "session.created"
+        ws.send_json({"type": "session.close"})
+        ws.receive_json()
+    assert _FakeRuntimeSession.instances[-1].init_params["input_mode"] == input_mode
+
+
+@pytest.mark.parametrize(("url_mode", "compatibility"), [
+    ("audio", {"input_mode": "omni"}), ("video", {"input_mode": "audio"}),
+    ("audio", {"mode": "video"}), ("video", {"mode": "audio"}),
+    ("audio", {"input_mode": "invalid"}),
+])
+def test_modality_conflict_rejects_before_backend_creation(worker_client, url_mode, compatibility):
+    with worker_client.websocket_connect(f"/v1/realtime?mode={url_mode}") as ws:
+        ws.send_json({"type": "session.init", "payload": {"protocol_version": "5", **compatibility}})
+        assert ws.receive_json()["reason"] == "input_mode_error"
+    assert _FakeRuntimeSession.instances == []

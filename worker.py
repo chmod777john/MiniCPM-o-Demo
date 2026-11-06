@@ -214,6 +214,10 @@ _REALTIME_ADMISSION_LOCK = asyncio.Lock()
 _FULL_DUPLEX_MODES = frozenset({"audio", "video", "omni", "duplex", "full_duplex", "full-duplex"})
 
 
+class SessionInputModeError(RuntimeError):
+    """A compatibility init field conflicts with the URL session modality."""
+
+
 def _normalize_runtime_mode(value: Any, *, source: str) -> str:
     """Map public mode spellings to the backend runtime's two native modes."""
     mode = str(value or "").strip().lower()
@@ -251,6 +255,37 @@ def _resolve_runtime_mode(first: Dict[str, Any], query_mode: Optional[str]) -> s
 
 def _runtime_status(mode: str) -> WorkerStatus:
     return WorkerStatus.BUSY_CHAT if mode == "turn_based" else WorkerStatus.DUPLEX_ACTIVE
+
+
+def _resolve_runtime_init(first: Dict[str, Any], query_mode: Optional[str]) -> tuple[str, Dict[str, Any]]:
+    """Derive backend-only fields in the Worker, never in Gateway frames.
+
+    Public URL audio/video modes fully specify input modality. Historical
+    payload declarations remain accepted only when they agree. A direct old
+    Worker client without a URL mode can still use its payload declaration.
+    """
+    payload = dict(_init_payload(first))
+    explicit_input = payload.get("input_mode")
+    if explicit_input is not None and explicit_input not in ("audio", "omni"):
+        raise SessionInputModeError(f"unsupported payload.input_mode: {explicit_input!r}")
+    mode = _resolve_runtime_mode(first, query_mode)
+    if mode == "full_duplex":
+        modalities = []
+        for source, value in (("query mode", query_mode), ("payload.mode", payload.get("mode"))):
+            value = str(value or "").strip().lower()
+            if value in ("audio", "video", "omni"):
+                modalities.append((source, "audio" if value == "audio" else "omni"))
+        if explicit_input is not None:
+            modalities.append(("payload.input_mode", explicit_input))
+        if len({value for _, value in modalities}) > 1:
+            raise SessionInputModeError(
+                "conflicting session input modes: "
+                + ", ".join(f"{source}={value!r}" for source, value in modalities)
+            )
+        if modalities:
+            payload["input_mode"] = modalities[0][1]
+    payload["mode"] = mode
+    return mode, payload
 
 
 async def _handle_remote_backend_runtime_ws(
@@ -311,7 +346,7 @@ async def _handle_remote_backend_runtime_ws(
             raise RuntimeError("first message must be a JSON object")
         if trace:
             trace.emit("frame_received", direction="gateway_to_worker", duration_ns=time.monotonic_ns() - receive_started_ns, **metadata_from_obj(first))
-        mode = _resolve_runtime_mode(first, query_mode)
+        mode, init_params = _resolve_runtime_init(first, query_mode)
         worker.state.status = _runtime_status(mode)
         _REALTIME_ADMISSION_LOCK.release()
         admission_lock_owned = False
@@ -321,9 +356,6 @@ async def _handle_remote_backend_runtime_ws(
             trace_id=ws.query_params.get("trace_id"),
             worker_connection_id=trace.connection_id if trace else None,
         )
-        init_params = dict(_init_payload(first))
-        # The Worker owns normalization; Gateway relays the original init.
-        init_params["mode"] = mode
         init_started = time.monotonic_ns()
         if trace:
             trace.emit("backend_init_started", direction="worker_to_backend")
@@ -424,7 +456,7 @@ async def _handle_remote_backend_runtime_ws(
             await _send_runtime_event({
                 "type": "session.closed",
                 "session_id": runtime.session_id if runtime is not None else None,
-                "reason": "backend_error",
+                "reason": "input_mode_error" if isinstance(exc, SessionInputModeError) else "backend_error",
                 "diagnostic": {"message": str(exc)},
             })
         except Exception:

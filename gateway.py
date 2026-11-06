@@ -1006,7 +1006,7 @@ async def realtime_info():
         "models": [{"model": identity, "workers": len(workers), "available": pool.idle_count}],
         "realtime_paths": {
             mode: "/v1/realtime?" + urlencode({"model": model["id"], "mode": mode})
-            for mode in ("audio", "omni") if mode in model["capabilities"]["modes"]
+            for mode in ("audio", "video", "omni") if mode in model["capabilities"]["modes"]
         },
     }
     return JSONResponse(payload, headers=_PUBLIC_CORS_HEADERS)
