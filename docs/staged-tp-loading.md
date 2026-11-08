@@ -29,6 +29,12 @@ For the qualified PRO5000 configuration, start the process with
 devices before loading weights and reports it in the deployment engine metadata.
 An unset fraction preserves PyTorch's existing allocation policy.
 
+When PRO5000 persistent head split is selected, the loader explicitly calls
+`set_window_enabled(False)` on both freshly initialized native duplex decoders
+before attaching accel. Native FC otherwise starts with its window switch on
+even when its configured mode is off. This configuration supports append/reset
+only; advertise `O5_FRONTEND_SLIDING_WINDOW_MODES=off` for that deployment.
+
 Staging loads the unchanged checkpoint on CPU, converts floating parameters to
 the existing BF16 dtype, moves dense and modality modules to the owner GPU, then
 runs native initialization and accel attachment in their original order. Raw

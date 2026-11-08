@@ -196,6 +196,14 @@ def _enable_engine(model, *, tp: bool, cfg: Dict[str, Any], prepared=None):
         accel, config = prepared
     if accel is None or config is None:
         return {"acceleration": "disabled", "tp": 2 if tp else 1}
+    if getattr(config, "pro5000_persistent_head_split", False):
+        # A fresh native FC decoder starts with its window switch enabled even
+        # when its configured window mode is off. H1 owns append/reset only, so
+        # establish that explicit deployment policy before any graph or hook.
+        for name in ("duplex", "fc_duplex"):
+            capability = getattr(model, name, None)
+            if capability is not None:
+                capability.decoder.set_window_enabled(False)
     accel.attach(model, config)
     return {"acceleration": os.environ["O5_ACCELERATION_PATH"], "tp": 2 if tp else 1,
             "acceleration_info": dict(model._acceleration_info)}

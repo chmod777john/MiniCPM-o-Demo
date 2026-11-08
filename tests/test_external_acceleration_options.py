@@ -107,3 +107,22 @@ with patch.dict(sys.modules, {"core.external_o5": module}):
         ns["_enable_engine"](model, tp=True, cfg={}, prepared=(implementation, configured))
         assert calls[-1][1] is configured and configured["concrete_factory"] is True
 print("EXTERNAL_ACCEL_PUBLIC_CONTRACT_PASS: JSON options, caller precedence, object validation, shared init/attach config")
+
+# H1's append/reset contract must also apply to a fresh native FC decoder,
+# whose actual window switch starts True despite a configured off mode.
+class H1Config(dict):
+    pro5000_persistent_head_split = True
+
+windows = {"duplex": True, "fc_duplex": True}
+for name in windows:
+    decoder = SimpleNamespace(set_window_enabled=lambda enabled, name=name: windows.__setitem__(name, enabled))
+    setattr(model, name, SimpleNamespace(decoder=decoder))
+prior_attach = accel.attach
+def require_windows_off(target, configured):
+    assert windows == {"duplex": False, "fc_duplex": False}
+    prior_attach(target, configured)
+accel.attach = require_windows_off
+with patch.dict(os.environ, base, clear=True):
+    ns["_enable_engine"](model, tp=True, cfg={}, prepared=(accel, H1Config()))
+accel.attach = prior_attach
+print("EXTERNAL_ACCEL_NATIVE_WINDOW_PASS: fresh ordinary and FC switches off before H1 attachment")
