@@ -248,6 +248,13 @@ def build_tp2(cfg, rank=0, world_size=2) -> BuildResult:
     torch.cuda.set_device(owner)
     if owner + 1 >= torch.cuda.device_count():
         raise RuntimeError("External TP/EP requires two visible GPUs")
+    fraction = os.environ.get("O5_GPU_MEMORY_FRACTION")
+    if fraction is not None:
+        fraction = float(fraction)
+        if not 0.0 < fraction <= 1.0:
+            raise ValueError("O5_GPU_MEMORY_FRACTION must be in (0, 1]")
+        for index in (owner, owner + 1):
+            torch.cuda.set_per_process_memory_fraction(fraction, index)
     model = _load_full(cfg, f"cuda:{owner}")
     context, accel, config = _acceleration_setup(model, tp=True, cfg=cfg)
     with context:
@@ -255,6 +262,8 @@ def build_tp2(cfg, rank=0, world_size=2) -> BuildResult:
     eng = _enable_engine(model, tp=True, cfg=cfg, prepared=(accel, config))
     eng["mode"] = cfg["parallel"]
     eng["expert_staging"] = "cpu_until_accel_attach" if staging else "disabled"
+    if fraction is not None:
+        eng["gpu_memory_fraction"] = fraction
     return BuildResult(model=model, world_size=1, rank=0, is_driver=True, engine=eng)
 
 

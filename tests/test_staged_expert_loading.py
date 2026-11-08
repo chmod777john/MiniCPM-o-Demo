@@ -74,7 +74,9 @@ assert model.llm.model.layers[0].mlp.experts is model.experts[0]
 assert model.visible_during_move is None
 
 events = []
-cuda = SimpleNamespace(set_device=lambda device: None, device_count=lambda: 2)
+fractions = []
+cuda = SimpleNamespace(set_device=lambda device: None, device_count=lambda: 2,
+                       set_per_process_memory_fraction=lambda value, device: fractions.append((value, device)))
 ns.update(
     torch=SimpleNamespace(cuda=cuda),
     _load_full=lambda cfg, device: events.append(("load", dict(cfg), device)) or model,
@@ -100,4 +102,18 @@ with patch.dict(os.environ, {"O5_ACCELERATION_PATH": "/accel",
     else:
         raise AssertionError("single-card staging must be rejected")
     ns["_validate_single_placement"]({"stage_experts_on_cpu": False})
+    os.environ["O5_GPU_MEMORY_FRACTION"] = "0.95"
+    result = ns["build_tp2"]({"stage_experts_on_cpu": True})
+    assert fractions == [(0.95, 0), (0.95, 1)]
+    assert result.engine["gpu_memory_fraction"] == 0.95
+    for invalid in ("0", "1.1", "nan"):
+        events.clear()
+        os.environ["O5_GPU_MEMORY_FRACTION"] = invalid
+        try:
+            ns["build_tp2"]({})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid memory fraction accepted")
+        assert not events, "invalid configuration must fail before checkpoint loading"
 print("STAGED_EXPERT_CPU_GATE_PASS: placement, unchanged weights, failure restoration, TP order, config precedence")

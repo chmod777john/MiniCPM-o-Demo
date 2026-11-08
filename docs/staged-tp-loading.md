@@ -23,6 +23,12 @@ to accel. Explicit model options override `O5_ACCELERATION_CONFIG_JSON`. When
 `stage_experts_on_cpu` is null or absent, `O5_STAGE_EXPERTS_ON_CPU=1` enables it.
 Explicit true/false takes precedence over that environment flag.
 
+For the qualified PRO5000 configuration, start the process with
+`PYTORCH_ALLOC_CONF=garbage_collection_threshold:0.8` and
+`O5_GPU_MEMORY_FRACTION=0.95`. The loader sets that fraction on both selected
+devices before loading weights and reports it in the deployment engine metadata.
+An unset fraction preserves PyTorch's existing allocation policy.
+
 Staging loads the unchanged checkpoint on CPU, converts floating parameters to
 the existing BF16 dtype, moves dense and modality modules to the owner GPU, then
 runs native initialization and accel attachment in their original order. Raw
