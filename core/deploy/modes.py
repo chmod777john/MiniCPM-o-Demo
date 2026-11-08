@@ -49,7 +49,7 @@ def _load_o5_processor(model_path: str):
 
 
 def _load_full(cfg: Dict[str, Any], device: str):
-    """Single-card: build MiniCPMO, load the full .pt, place on `device`, init_unified."""
+    """Load the full checkpoint on CPU, then place weights before initialization."""
     from accelerate import init_empty_weights
     from modeling.external_o5_facade import MiniCPMO
     config = _mk_config(cfg)
@@ -77,10 +77,42 @@ def _load_full(cfg: Dict[str, Any], device: str):
     for param in model.parameters():
         if param.is_floating_point():
             param.data = param.data.to(torch.bfloat16)
-    model.eval().to(device).requires_grad_(False)
+    model.eval().requires_grad_(False)
+    _place_loaded_model(model, device, stage_experts=cfg.get("_stage_experts_on_cpu", False))
+    model._checkpoint_load_report["expert_staging"] = (
+        "cpu_until_accel_attach" if cfg.get("_stage_experts_on_cpu", False) else "disabled"
+    )
     del sd
     model.processor = _load_o5_processor(cfg["model_path"])
     return model
+
+
+def _place_loaded_model(model, device: str, *, stage_experts: bool):
+    """Move dense/modal weights while retaining raw experts for accel sharding.
+
+    This changes placement only. No forward runs until initialization and TP
+    attachment finish, and every temporarily removed module is restored even if
+    placement fails. The accel backend remains responsible for expert sharding.
+    """
+    if not stage_experts:
+        model.to(device)
+        return
+    parked = []
+    try:
+        for layer in model.llm.model.layers:
+            mlp = layer.mlp
+            experts = mlp._modules.get("experts")
+            if experts is None:
+                raise ValueError("Expert staging requires routed experts in every LLM layer")
+            if any(value.device.type != "cpu"
+                   for value in (*experts.parameters(), *experts.buffers())):
+                raise ValueError("Expert staging requires CPU-loaded expert weights")
+            parked.append((mlp, mlp._modules.pop("experts")))
+        model.to(device)
+    finally:
+        for mlp, experts in parked:
+            mlp.add_module("experts", experts)
+    logger.info("Staged %d expert modules on CPU until accel attachment", len(parked))
 
 
 def _checkpoint_vocab_size(state_dict: Dict[str, Any]) -> int:
@@ -179,6 +211,7 @@ def _init_unified(model, cfg: Dict[str, Any]):
 
 
 def build_single_eager(cfg, rank=0, world_size=1) -> BuildResult:
+    _validate_single_placement(cfg)
     dev = f"cuda:{cfg.get('gpu_id', 0)}"
     model = _load_full(cfg, dev)
     _init_unified(model, cfg)
@@ -187,6 +220,7 @@ def build_single_eager(cfg, rank=0, world_size=1) -> BuildResult:
 
 
 def build_single_opt(cfg, rank=0, world_size=1) -> BuildResult:
+    _validate_single_placement(cfg)
     dev = f"cuda:{cfg.get('gpu_id', 0)}"
     model = _load_full(cfg, dev)
     context, accel, config = _acceleration_setup(model, tp=False, cfg=cfg)
@@ -203,6 +237,10 @@ def build_tp2(cfg, rank=0, world_size=2) -> BuildResult:
     if not os.environ.get("O5_ACCELERATION_PATH"):
         raise RuntimeError("External TP/EP requires O5_ACCELERATION_PATH")
     cfg = dict(cfg)
+    staging = cfg.get("stage_experts_on_cpu")
+    if staging is None:
+        staging = _env_flag("O5_STAGE_EXPERTS_ON_CPU", False)
+    cfg["_stage_experts_on_cpu"] = bool(staging)
     cfg.setdefault("parallel", os.environ.get("O5_MOE_PARALLEL", "tp").lower())
     if cfg["parallel"] not in {"tp", "ep"}:
         raise ValueError("O5_MOE_PARALLEL must be tp or ep")
@@ -216,7 +254,16 @@ def build_tp2(cfg, rank=0, world_size=2) -> BuildResult:
         _init_unified(model, cfg)
     eng = _enable_engine(model, tp=True, cfg=cfg, prepared=(accel, config))
     eng["mode"] = cfg["parallel"]
+    eng["expert_staging"] = "cpu_until_accel_attach" if staging else "disabled"
     return BuildResult(model=model, world_size=1, rank=0, is_driver=True, engine=eng)
+
+
+def _validate_single_placement(cfg):
+    staging = cfg.get("stage_experts_on_cpu")
+    if staging is None:
+        staging = _env_flag("O5_STAGE_EXPERTS_ON_CPU", False)
+    if staging:
+        raise ValueError("stage_experts_on_cpu requires tp2 with external accel")
 
 register_mode(DeploymentMode("single_eager", 1, False, build_single_eager,
                              "External HF on one GPU, without accel."))

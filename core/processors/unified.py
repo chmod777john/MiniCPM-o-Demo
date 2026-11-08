@@ -3042,6 +3042,8 @@ class UnifiedProcessor(BaseProcessor):
         chat_vocoder: str = "token2wav",
         attn_implementation: str = "auto",
         fc_model_family: Literal["o5"] = "o5",
+        stage_experts_on_cpu: Optional[bool] = None,
+        acceleration_config: Optional[Dict[str, Any]] = None,
     ):
         """Initialize the unified processor.
 
@@ -3058,6 +3060,8 @@ class UnifiedProcessor(BaseProcessor):
             attn_implementation: Attention implementation
                 ("auto" / "flash_attention_2" / "sdpa" / "eager").
             fc_model_family: 部署 Profile 明确指定的 FC 模型族。
+            stage_experts_on_cpu: TP 原始专家权重是否保留在 CPU 直到分卡。
+            acceleration_config: 独立 accel 后端的显式配置。
         """
         self.pt_path = pt_path
         self.ref_audio_path = ref_audio_path
@@ -3067,6 +3071,8 @@ class UnifiedProcessor(BaseProcessor):
         self.chat_vocoder = chat_vocoder
         self.attn_implementation = attn_implementation
         self.fc_model_family = fc_model_family
+        self.stage_experts_on_cpu = stage_experts_on_cpu
+        self.acceleration_config = dict(acceleration_config or {})
 
         # View instances (lazily created)
         self._chat_view: Optional[ChatView] = None
@@ -3160,6 +3166,8 @@ class UnifiedProcessor(BaseProcessor):
             "chat_vocoder": self.chat_vocoder,
             "attn_implementation": self._resolve_attn_implementation(),
             "preload_both_tts": self.preload_both_tts,
+            "stage_experts_on_cpu": self.stage_experts_on_cpu,
+            "acceleration_config": self.acceleration_config,
             "duplex_config": {
                 "generate_audio": self.duplex_config.generate_audio,
                 "ls_mode": self.duplex_config.ls_mode,
@@ -3188,8 +3196,16 @@ class UnifiedProcessor(BaseProcessor):
     def _release_resources(self) -> None:
         """Release model resources."""
         if self.model is not None:
-            del self.model
+            if getattr(self.model, "_minicpm_accel_backend", None) is not None:
+                from core.external_o5 import acceleration_module
+                acceleration_module().detach(self.model)
+            # Views and the deployment result also hold the model. Clear them
+            # after detach has drained backend-owned work and restored hooks.
+            self._chat_view = self._half_duplex_view = None
+            self._duplex_view = self._fc_duplex_view = None
+            self._deploy = None
             self.model = None
+            self._is_initialized = False
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
 

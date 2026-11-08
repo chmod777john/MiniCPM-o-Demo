@@ -73,4 +73,6 @@ def create_backend(config: Dict[str, Any]) -> Any:
         chat_vocoder=resolved_config.get("chat_vocoder", "token2wav"),
         attn_implementation=resolved_config.get("attn_implementation", "auto"),
         fc_model_family=resolved_config.get("model_family", "o5"),
+        stage_experts_on_cpu=resolved_config.get("stage_experts_on_cpu"),
+        acceleration_config=resolved_config.get("acceleration_config"),
     )

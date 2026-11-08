@@ -1141,6 +1141,8 @@ def main() -> None:
         "deployment_mode": getattr(cfg.model, "deployment_mode", "single_eager"),
         "backbone_dir": getattr(cfg.model, "backbone_dir", None),
         "llm_cache_len": getattr(cfg.model, "llm_cache_len", 8192),
+        "stage_experts_on_cpu": cfg.model.stage_experts_on_cpu,
+        "acceleration_config": cfg.model.acceleration_config,
     })
 
     if int(os.environ.get("WORLD_SIZE", "1")) != 1 or int(os.environ.get("RANK", "0")) != 0:

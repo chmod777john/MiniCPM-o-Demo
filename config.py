@@ -23,7 +23,7 @@ Worker 和 Gateway 统一读取此文件。
 import json
 import logging
 import os
-from typing import List, Optional, Literal
+from typing import Any, Dict, List, Optional, Literal
 
 from pydantic import BaseModel, Field
 
@@ -72,10 +72,21 @@ class ModelConfig(BaseModel):
             "部署模式（core.deploy 可插拔框架）。"
             "single_eager（默认）= 单卡 eager；"
             "single_opt = 单卡 CUDA-graph 优化引擎；"
-            "tp2 = 双卡张量并行（需 torchrun 2-rank 启动）；"
-            "tp2_llm = 实验性双卡张量并行，rank 同步下沉到 LLM wrapper。"
+            "tp2 = 单进程管理两张可见 GPU，由独立 accel 包执行 TP/EP；"
+            "tp2_llm = tp2 的兼容别名，不使用 torchrun。"
             "新模式在 core/deploy/modes.py 注册即可。"
         ),
+    )
+    stage_experts_on_cpu: Optional[bool] = Field(
+        default=None,
+        description=(
+            "tp2 加载时保留原始专家权重在 CPU，直到 accel attach 再分片到双卡。"
+            "null 时读取 O5_STAGE_EXPERTS_ON_CPU（默认关闭）；只适用于 tp2。"
+        ),
+    )
+    acceleration_config: Dict[str, Any] = Field(
+        default_factory=dict,
+        description="传给独立 accel make_config 的硬件后端选项，覆盖同名环境 JSON 选项。",
     )
     backbone_dir: Optional[str] = Field(
         default=None,

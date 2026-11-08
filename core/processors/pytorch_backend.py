@@ -57,6 +57,8 @@ class PyTorchBackend:
         chat_vocoder: str = "token2wav",
         attn_implementation: str = "auto",
         fc_model_family: Literal["o5"] = "o5",
+        stage_experts_on_cpu: Optional[bool] = None,
+        acceleration_config: Optional[Dict[str, Any]] = None,
     ):
         self.model_path = model_path
         self.gpu_id = gpu_id
@@ -67,6 +69,8 @@ class PyTorchBackend:
         self.chat_vocoder = chat_vocoder
         self.attn_implementation = attn_implementation
         self.fc_model_family = fc_model_family
+        self.stage_experts_on_cpu = stage_experts_on_cpu
+        self.acceleration_config = dict(acceleration_config or {})
 
         self.status = "loading"
         self.processor = None
@@ -89,6 +93,8 @@ class PyTorchBackend:
             chat_vocoder=self.chat_vocoder,
             attn_implementation=self.attn_implementation,
             fc_model_family=self.fc_model_family,
+            stage_experts_on_cpu=self.stage_experts_on_cpu,
+            acceleration_config=self.acceleration_config,
         )
 
         gc.collect()
@@ -587,8 +593,11 @@ class PyTorchBackend:
             _log_live_cuda_tensors(self.gpu_id)
 
     def shutdown(self) -> None:
-        """PyTorch backend currently has no external process to shut down."""
-        return
+        """Drain acceleration hooks and release the model after sessions close."""
+        if self.processor is not None:
+            self.processor._release_resources()
+            self.processor = None
+        self.status = "stopped"
 
     # ========== Half-Duplex ==========
 
