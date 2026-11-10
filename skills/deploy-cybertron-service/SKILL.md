@@ -9,9 +9,10 @@ description: 在 Cybertron deploy 池部署 O5 A100 双卡服务，独立管理 
 
 ## 参数参考 Job
 
-Gateway **1538940**；双卡 Worker **1538944–1538947**。
+Gateway **1538940**：CPU Job，含 EA 心跳；Worker **1538944–1538947**：各双 A100，共 4 Worker。已核对 EA **4/4、一个模型版本**。
 部署目录：`/user/weihongliang/deploy-runs/20261110-a100-split-jobs-reference/`。
 启动参数和 venv 看 `common.env`，加速配置看 `config.json`，Unit 策略看 `profile.json`，版本与 Job 信息看 `deployment.json`。
+Job 入口分别为 `bash "$RUN/entry.sh" gateway` 和 `bash "$RUN/entry.sh" worker <序号>`。新部署另建目录并替换脚本、配置中的路径和物料；重新生成运行态与 EA 登记，不复制旧 `runtime/` 或 `ea/registration.json`。
 
 ## 1. 固定输入与环境
 

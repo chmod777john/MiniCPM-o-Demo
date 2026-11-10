@@ -107,4 +107,6 @@ done
 
 DELETE 将登记标为 gone 并禁用 upstream，部署方另行停自己的 Gateway Job。下线时先停心跳，因为心跳会把 draining 改回 active。改池或 slug 前确认影响范围，避免改变其他部署共用的入口。
 
+固定模型入口交接：先停旧心跳、将旧登记改为归档 slug，再下线，由新登记接管原 `model_slug`；DELETE 不会释放旧 slug。收尾复查旧登记为 gone，池容量和 `versions` 只包含保留的部署，新心跳持续成功。
+
 `pool is disabled`：检查池的 enabled；`no upstream available`：检查心跳、upstream 健康及容量；401/403：检查 Key 和有效权限。连通性仍不清楚时再按平台指南做一次 HTTP upstream probe，检查业务结果 `data.ok`，不能仅看 HTTP 200。
