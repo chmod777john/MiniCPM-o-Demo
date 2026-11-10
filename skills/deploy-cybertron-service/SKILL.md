@@ -18,7 +18,7 @@ Job 入口分别为 `bash "$RUN/entry.sh" gateway` 和 `bash "$RUN/entry.sh" wor
 
 - 确认 checkpoint、实例数、配套 HF / Accel / Demo commit 和 FC Profile。先查 deploy 池空闲资源及自己的已有 Job，避免重复部署或影响已有服务。
 - 建立 `/user/weihongliang/deploy-runs/<deployment>/`，下称 `$RUN`。在 `deployment.json` 记录三物料路径和完整 commit、工作区状态、权重路径及身份、venv、Profile、Job ID、端口、日志路径和 EA 回执。Jemio 若参与部署，另记其 commit。
-- 当前 A100 参考 venv：`/user/weihongliang/environments/o5-3drope-fc-20261013/.venv`。在实际 Job 内确认 `sys.executable`、torch/CUDA/SDK 版本，以及实际加载的 HF / Accel 模块 `__file__`；不要只检查环境变量。依赖说明见 [README](../../README.md#2-python-环境)，不要直接重装根目录 requirements。
+- A100 默认复用 `/user/weihongliang/environments/o5-3drope-fc-20261013/.venv`，遇到环境问题时再排查。
 - Job 启动命令打印用途、物料 commit、权重、venv 和 `$RUN`；用固定源码快照，避免后续编辑改变运行代码。
 
 各 Worker 共用已验收的环境文件，设置：
