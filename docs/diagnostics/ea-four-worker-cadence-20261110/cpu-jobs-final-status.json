@@ -1,0 +1,29 @@
+{
+  "recorded_utc": "2026-11-10T18:42:18.640236+00:00",
+  "method": "cctl job get ID -o json -F id,name,status",
+  "jobs": [
+    {
+      "job_id": 1539246,
+      "phase": "pilot",
+      "status": "Failed",
+      "note": "One EA handshake failed; retained unsuccessful pilot."
+    },
+    {
+      "job_id": 1539343,
+      "phase": "pilot-r2",
+      "status": "Succeeded"
+    },
+    {
+      "job_id": 1539367,
+      "phase": "full",
+      "status": "Succeeded"
+    },
+    {
+      "job_id": 1540153,
+      "phase": "evidence-r1",
+      "status": "Succeeded"
+    }
+  ],
+  "remaining_replay_jobs_running": 0,
+  "model_jobs_untouched": true
+}

@@ -34,3 +34,16 @@ Failures and incomplete evidence have unknown underflow results. Aggregates incl
 
 Experiment: `/user/weihongliang/analysis-runs/20261110-ea-four-worker-cadence-benchmark/`.
 Pilot-r2 Job 1539343 completed four cases, all unit commits and four reports with `evidence_ready=true`. Gateway logs identified four different Worker hosts, with all four sessions overlapping for 47.70s. First pilot Job 1539246 had one connection failure; its artifacts remain intact. Full Job 1539367 was then started for 100 distinct cases, maximum concurrency four. Final full-run results are recorded separately after completion.
+
+## Final summary and evidence coverage
+
+The added postprocessing snapshots keep playback, network and strict runtime coverage separate. Complete client audio can still reconstruct playback when a native trace is capped. A retry is listed separately and never replaces the first run's timing distribution.
+
+```sh
+python audit_longest_paths.py /path/run/full
+python finalize_results.py /path/run/full /path/run/evidence-r1 --run-dir /path/run
+```
+
+The run directory contains `selection.json`, the original per-case artifacts and the saved deployment/credential-restoration metadata. Omit the retry directory argument if there was no retry. The finalizer emits `final-index.html`, `FINAL_REPORT.md`, `GAP_STORIES.md`, `final-results.json` and `final-cases.csv`.
+
+The 100-case first run completed all 14,640 units and generated 100 HTML reports. Playback/network/strict runtime coverage was 100/99/98; the separate retry recovered the missing Gateway evidence. See [the acceptance record](../../docs/diagnostics/ea-four-worker-cadence-20261110/README.md) for results, provenance and cleanup. The original frozen replay-code checksums remain in `snapshot.json`; the later postprocessing snapshot is recorded in the acceptance directory's `final-freeze-manifest.json`.

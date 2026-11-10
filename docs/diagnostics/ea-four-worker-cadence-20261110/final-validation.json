@@ -1,0 +1,24 @@
+{
+  "recorded_utc": "2026-11-10T18:42:18.640236+00:00",
+  "kind": "focused final-output consistency check",
+  "first_attempt_cases": 100,
+  "unique_new_sessions": 100,
+  "html_links_existing": 100,
+  "csv_rows": 100,
+  "playback_network_runtime_ready": [
+    100,
+    99,
+    98
+  ],
+  "units_sent_and_committed": 14640,
+  "predicted_underflow_count": 787,
+  "predicted_underflow_ms": 190590.70083871434,
+  "matches_root_independent_gap_totals": true,
+  "original_four_measurement_python_hashes_match_freeze": true,
+  "retry_kept_separate": true,
+  "token28_restored_and_verified": true,
+  "longest_path_interval_identities_verified": 3,
+  "client_send_intervals_over_1200_ms": 1,
+  "client_send_intervals_over_2000_ms": 1,
+  "cpu_jobs_all_finished": true
+}

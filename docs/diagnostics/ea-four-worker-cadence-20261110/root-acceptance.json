@@ -1,0 +1,36 @@
+{
+  "validator": "/root",
+  "validation_kind": "independent read-only root acceptance",
+  "recorded_utc": "2026-11-10T18:30:34.118072+00:00",
+  "scope": "100-case first attempt, not evidence retry",
+  "checks": {
+    "sessions": 100,
+    "unique_source_sessions": 100,
+    "unique_new_sessions": 100,
+    "html_reports": 100,
+    "all_normal_close": true,
+    "all_errors_empty": true,
+    "expected_sent_committed_all_equal": true,
+    "total_expected_inputs": 14640,
+    "total_sent_inputs": 14640,
+    "total_committed_units": 14640,
+    "all_counted_gap_arrays_match_summary_count_and_duration": true,
+    "all_counted_gaps_over_10ms": true,
+    "measurement_script_hashes_match_freeze": true,
+    "measurement_python_scripts": 4,
+    "distinct_worker_hosts": 4,
+    "worker_allocation_counts_sorted": [
+      22,
+      26,
+      26,
+      26
+    ]
+  },
+  "predicted_underflow_count": 787,
+  "predicted_underflow_ms": 190590.700839,
+  "strict_evidence_gaps": {
+    "68-en": "backend trace capped; playback and network intact",
+    "73-en": "Gateway trace stopped without terminal summary; playback intact"
+  },
+  "evidence_retry_and_credential_restoration": "pending separate final root check"
+}

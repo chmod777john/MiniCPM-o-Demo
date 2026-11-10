@@ -1,0 +1,70 @@
+{
+  "frozen_utc": "2026-11-10T17:26:32.235469+00:00",
+  "scripts": [
+    {
+      "path": "/user/weihongliang/analysis-runs/20261110-ea-four-worker-cadence-benchmark/replay_benchmark.py",
+      "sha256": "03a80085a845f36eac61f42756f220a03fc8a8644ef24657a2eed495585f686d",
+      "bytes": 15765
+    },
+    {
+      "path": "/user/weihongliang/analysis-runs/20261110-ea-four-worker-cadence-benchmark/report_adapter.py",
+      "sha256": "9ff255c0180a2e65d84ea8c0a3c58409386052b2953feef2ce74d201739d1ae7",
+      "bytes": 27206
+    },
+    {
+      "path": "/user/weihongliang/analysis-runs/20261110-ea-four-worker-cadence-benchmark/build_index.py",
+      "sha256": "de4519a271dd27e6cd5b297456957d2f89ddfe8862b378dca71f3bd5f174d5aa",
+      "bytes": 7804
+    },
+    {
+      "path": "/user/weihongliang/analysis-runs/20261110-ea-four-worker-cadence-benchmark/phase_driver.py",
+      "sha256": "03284245f76d8b8a980407d2168cf574c60af30de4fd2356c87a710b29b71690",
+      "bytes": 4593
+    },
+    {
+      "path": "/user/weihongliang/analysis-runs/20261110-ea-four-worker-cadence-benchmark/selection.json",
+      "sha256": "e854b8cc2d669882e6fdf6189487457662dbecd283ae13068f90aa26f5e39b76",
+      "bytes": 2282
+    },
+    {
+      "path": "/user/weihongliang/analysis-runs/20261110-ea-four-worker-cadence-benchmark/service-snapshot.json",
+      "sha256": "74a7f1b13ad963a644d1a8982975f20fa144cd538754975463809d74bc223005",
+      "bytes": 3999
+    },
+    {
+      "path": "/user/weihongliang/analysis-runs/20261110-ea-four-worker-cadence-benchmark/pilot-r2-entry.sh",
+      "sha256": "40886756a35997e5c6654f622cad3de5685304d3cfdcb35e40a9773f15c2eeb4",
+      "bytes": 974
+    },
+    {
+      "path": "/user/weihongliang/analysis-runs/20261110-ea-four-worker-cadence-benchmark/pilot-r2-job-request.json",
+      "sha256": "96db6407b51d974452939123ab7e6ba5af7c139c529a05854e0922493039fa22",
+      "bytes": 716
+    },
+    {
+      "path": "/user/weihongliang/analysis-runs/20261110-ea-four-worker-cadence-benchmark/full-entry.sh",
+      "sha256": "af69531a7b75ef70627ba97e6d8d79ab0aeb6819fba543399b9f92b8cbd50fce",
+      "bytes": 961
+    },
+    {
+      "path": "/user/weihongliang/analysis-runs/20261110-ea-four-worker-cadence-benchmark/full-job-request.json",
+      "sha256": "4c5fcb1b49121bb47f642a1f8c295c8b3cfc70b76a8f50745a77f9d6a6423958",
+      "bytes": 746
+    }
+  ],
+  "diagnostics": [
+    {
+      "path": "/user/weihongliang/worktrees/jemio-map-switch-session-cadence-report-20261106-1108-pre-merge-lis-default-window-off-20261110-main-features/playground/diagnostics/session_cadence_report.py",
+      "sha256": "ed342b8f7373da5f20f13ae5fe3c0477794b76b8d12996a7087d7b9c03e35bdc",
+      "bytes": 37606
+    },
+    {
+      "path": "/user/weihongliang/worktrees/jemio-map-switch-session-cadence-report-20261106-1108-pre-merge-lis-default-window-off-20261110-main-features/playground/diagnostics/session_cadence_runtime.py",
+      "sha256": "b8d204ed4f213ddae69b69f8a6b124ef321cec7a1169cec5607db56ba053233b",
+      "bytes": 8186
+    }
+  ],
+  "playback_algorithm": "front-end AudioPlayer scheduling replica: 200ms prebuffer, preserve queued audio on listen/turn_eos; interrupt clears; >10ms gap inside same SPEAK counts",
+  "client_location": "Cybertron langfang_train CPU Job via EA to Gateway",
+  "current_full_job": 1539367
+}

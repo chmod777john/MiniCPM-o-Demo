@@ -1,0 +1,28 @@
+{
+  "case_id": "73-en",
+  "session_id": "sess_f8b3ea25e26f",
+  "trace_files": [
+    {
+      "path": "/user/weihongliang/deploy-runs/20261110-a100-split-jobs-reference/gateway/traces/58cfcf2e028e4503bacd031d343c324c.jsonl",
+      "bytes": 711705,
+      "mtime_epoch_s": 1794332928.3184056,
+      "events": 1635,
+      "last_event_seq": 1635,
+      "max_unit_index": 83,
+      "terminal_summary": []
+    }
+  ],
+  "gateway_integrity": {
+    "available": true,
+    "complete": false,
+    "reason": "gateway: expected exactly one terminal trace_summary",
+    "duplicate_records": 0
+  },
+  "known_source_caps": {
+    "max_session_bytes": 8388608,
+    "max_total_bytes": 536870912,
+    "queue_size": 4096,
+    "no_event_count_cap": true
+  },
+  "conclusion": "Gateway native trace stops after unit83, far below per-session byte cap; no terminal summary, so absence of drops/caps cannot be proven; client and session stream complete. Cause unknown; no service changes."
+}

@@ -1,0 +1,24 @@
+{
+  "observed_utc": "2026-11-10T18:28:04.044424+00:00",
+  "path": "/user/weihongliang/worktrees/jemio-map-switch-session-cadence-report-20261106-1108-pre-merge-lis-default-window-off-20261110-main-features/playground/diagnostics",
+  "git_head": "ec12f5e264343ec2357711c6768fb88c935baa8c",
+  "working_tree": "clean, verified read-only by root",
+  "scope": "Jemio diagnostics actually imported by report_adapter.py; separate from deployed material Jemio129547f in service-snapshot.json",
+  "imported_sources": [
+    {
+      "path": "/user/weihongliang/worktrees/jemio-map-switch-session-cadence-report-20261106-1108-pre-merge-lis-default-window-off-20261110-main-features/playground/diagnostics/recalculate_native_strict.py",
+      "sha256": "476dd6816c20f3ea863e5077343a3d71da3ace637e4d2d5dc2de0dcbda45c465",
+      "bytes": 15739
+    },
+    {
+      "path": "/user/weihongliang/worktrees/jemio-map-switch-session-cadence-report-20261106-1108-pre-merge-lis-default-window-off-20261110-main-features/playground/diagnostics/session_cadence_report.py",
+      "sha256": "ed342b8f7373da5f20f13ae5fe3c0477794b76b8d12996a7087d7b9c03e35bdc",
+      "bytes": 37606
+    },
+    {
+      "path": "/user/weihongliang/worktrees/jemio-map-switch-session-cadence-report-20261106-1108-pre-merge-lis-default-window-off-20261110-main-features/playground/diagnostics/session_cadence_runtime.py",
+      "sha256": "b8d204ed4f213ddae69b69f8a6b124ef321cec7a1169cec5607db56ba053233b",
+      "bytes": 8186
+    }
+  ]
+}

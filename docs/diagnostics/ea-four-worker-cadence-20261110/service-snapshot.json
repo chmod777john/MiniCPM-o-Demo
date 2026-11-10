@@ -1,0 +1,99 @@
+{
+  "owner": "魏弘量/root",
+  "run": "/user/weihongliang/deploy-runs/20261110-a100-split-jobs-reference",
+  "replaced_job": 1516033,
+  "worker_count": 4,
+  "venv": "/user/weihongliang/environments/o5-3drope-fc-20261013/.venv",
+  "sources": {
+    "frozen": true,
+    "owner": "/root",
+    "release_id": "20261110-a100-split-jobs-reference",
+    "materials": {
+      "hf": {
+        "path": "/user/weihongliang/deploy-runs/20261110-a100-split-jobs-reference/materials/hf",
+        "commit": "528cb102868278f276d99a562a67c8912eee8996",
+        "resolved_path": "/user/weihongliang/analysis-runs/20261108-pre-merge-release/candidate-r1/materials/hf"
+      },
+      "demo": {
+        "path": "/user/weihongliang/deploy-runs/20261110-a100-split-jobs-reference/materials/demo",
+        "commit": "a67fcf0b342a4942dcb58c1f5f35843059f4c679",
+        "resolved_path": "/user/weihongliang/deploy-runs/20261108-pre-merge-a100-r2-terminal-close/materials/demo",
+        "base_commit": "ca995d2e11cc7603816975c80a02f02e2a4b7d8d"
+      },
+      "accel": {
+        "path": "/user/weihongliang/deploy-runs/20261110-a100-split-jobs-reference/materials/accel",
+        "commit": "93c5b7dc871a1b0805fedd83c5647c3037d25cd2",
+        "resolved_path": "/user/weihongliang/analysis-runs/20261108-pre-merge-release/candidate-r1/materials/accel"
+      },
+      "jemio": {
+        "path": "/user/weihongliang/analysis-runs/20261108-pre-merge-release/candidate-r1/materials/jemio",
+        "commit": "129547f2907ba7cdb26247c0286da25e76a5b233"
+      }
+    },
+    "checkpoint": {
+      "path": "/backup/user/chenmoye/checkpoints/minicpm-5o-moe/1014_final_merge/1014_omni_merge_agent_128k_OmniAgentNoTTS_fix_hd_slot_iter200_NoOmniAgent_iter500_avg.pt",
+      "sha256": "b8aaef47491651a65d7ac3b57556d22002dd3eb817eb869ed7895a7db12d6c62"
+    }
+  },
+  "trace_enabled": true,
+  "jobs": {
+    "gateway": 1538940,
+    "workers": [
+      1538944,
+      1538945,
+      1538946,
+      1538947
+    ]
+  },
+  "ready": true,
+  "ready_utc": "2026-11-10T16:49:16Z",
+  "ea": {
+    "id": 19,
+    "model_slug": "merge1018-fix-t28-200step-t25-500step",
+    "pool_slug": "merge1018-fix-t28-200step-t25-500step",
+    "stability": "lab",
+    "quantization": "",
+    "inference_commit": "a67fcf0b342a4942dcb58c1f5f35843059f4c679",
+    "protocol_version": "5",
+    "channel_id": "ch-1b10eeb4b67277d1",
+    "version_note": "Separate CPU Gateway + four independent 2-A100 Worker Jobs; replaces1516033; same actual9045 checkpoint; native traces enabled",
+    "state": "active",
+    "links": {
+      "model": "wss://api.ea.modelbest.co/m/merge1018-fix-t28-200step-t25-500step/v1/realtime",
+      "pool": "wss://api.ea.modelbest.co/e/merge1018-fix-t28-200step-t25-500step/v1/realtime",
+      "track": "wss://api.ea.modelbest.co/lab/v1/realtime?dialect=semantic-v5"
+    },
+    "accepted": true,
+    "gateway_job_id": 1538940
+  },
+  "heartbeat": {
+    "registration_id": 19,
+    "gateway_job_id": 1538940,
+    "pid": 30,
+    "host": "job-o5-1538940-main-0",
+    "last_ack_utc": "2026-11-10T16:57:27Z"
+  },
+  "health": {
+    "id": 46,
+    "state": "active",
+    "health": "healthy",
+    "in_use": 0,
+    "url": "wss://cybertron.modelbest.co/langfang_train/job/1538940/expose/v1/realtime?mode=audio&model=minicpm-o5",
+    "capacity": 4,
+    "free": 4,
+    "last_error": ""
+  },
+  "paths": {
+    "gateway_sessions": "/user/weihongliang/deploy-runs/20261110-a100-split-jobs-reference/gateway/sessions",
+    "gateway_traces": "/user/weihongliang/deploy-runs/20261110-a100-split-jobs-reference/gateway/traces",
+    "worker_traces": "/user/weihongliang/deploy-runs/20261110-a100-split-jobs-reference/worker-traces",
+    "model_traces": "/user/weihongliang/deploy-runs/20261110-a100-split-jobs-reference/model-traces",
+    "logs": "/user/weihongliang/deploy-runs/20261110-a100-split-jobs-reference/logs"
+  },
+  "replaced_jobs": [
+    1516032,
+    1516033
+  ],
+  "retired_heartbeat_job": 1530328,
+  "legacy_cleanup_verified_utc": "2026-11-10T16:57:37.665283+00:00"
+}

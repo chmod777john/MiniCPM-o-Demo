@@ -1,0 +1,120 @@
+{
+  "frozen_utc": "2026-11-10T18:42:18.640236+00:00",
+  "artifact_root": "/user/weihongliang/analysis-runs/20261110-ea-four-worker-cadence-benchmark",
+  "replay_code_archive_commit": "c4af4887",
+  "scope": "Frozen postprocessing code and non-secret summary/acceptance artifacts; original human-evaluation media and traces remain in the private run and service directories. No runtime-private files, API credential values, or raw authentication request/response are included.",
+  "files": [
+    {
+      "path": "finalize_results.py",
+      "sha256": "2e115398ed3f60382fbd7b82768b8e9a701f97a035a06af4584dcf0a12fcf9dc",
+      "bytes": 33523
+    },
+    {
+      "path": "audit_longest_paths.py",
+      "sha256": "4b199dd485b12bf11b7d8015f7c6a40056b3243c710d18bfd678e95c91545a7f",
+      "bytes": 11782
+    },
+    {
+      "path": "FINAL_REPORT.md",
+      "sha256": "67127a4ed91ff7faf13eeed3f53198b4b94347f7156f211e3412c4e397590ef4",
+      "bytes": 5880
+    },
+    {
+      "path": "GAP_STORIES.md",
+      "sha256": "9026bd0c53e20fceb7995285e08e2752c262da38ba67d85f5057ac870d1a99da",
+      "bytes": 3284
+    },
+    {
+      "path": "LONGEST_PATH_AUDIT.md",
+      "sha256": "365bc5b293bc0ca11a4a747e96b878e120f904d7275a6ed1732d4e1a01e88731",
+      "bytes": 3617
+    },
+    {
+      "path": "final-results.json",
+      "sha256": "dbd73eb700b4fee666c8e79876b8a701d9ac51b4b1a8066d3d046e0bdf78e7c3",
+      "bytes": 203551
+    },
+    {
+      "path": "final-cases.csv",
+      "sha256": "a7a8ea7060c71c48087dc8f4b25d94ae0fc046f0107c67a9b1cd032280b7f15c",
+      "bytes": 18701
+    },
+    {
+      "path": "final-index.html",
+      "sha256": "1b83e7847e6005cf940dd0d474affd241d11f81f4659fb787b4f936cc7e61a26",
+      "bytes": 28864
+    },
+    {
+      "path": "longest-path-audit.json",
+      "sha256": "ff4d85036b6c8676c29082763cb48f37b22b1ef6e3a971dcad8106efa5112754",
+      "bytes": 14305
+    },
+    {
+      "path": "diagnostics-provenance.json",
+      "sha256": "ebae15c26bf40f022a6422affd0e64597e85004e832ec84792d004a352b4b4b4",
+      "bytes": 1487
+    },
+    {
+      "path": "root-acceptance.json",
+      "sha256": "3d9adfd238e34514add1fe728fd616a725936b7ff1546c8ad80a8da5f9d276fd",
+      "bytes": 1200
+    },
+    {
+      "path": "final-validation.json",
+      "sha256": "49df66bf8f08f4e2d5a91694fd7e654f58b4b0c890f88129ee6d6bd9d65d6e3a",
+      "bytes": 758
+    },
+    {
+      "path": "concurrency-state.json",
+      "sha256": "028fb5e46986a288f2fb6e894cbb1b4be352bf650c0908892cf0e46031fb88ec",
+      "bytes": 195
+    },
+    {
+      "path": "cpu-jobs-final-status.json",
+      "sha256": "fe340face3d20f9b43c7799aca2e04a3e61534e9144c0d409c0f50f9fe01e83c",
+      "bytes": 636
+    },
+    {
+      "path": "pilot-gate.json",
+      "sha256": "b07ce23b8ed3691bd60537d3c6b46fa9d973a430f60dd2ad0f7d45f711ab5f10",
+      "bytes": 1903
+    },
+    {
+      "path": "gateway-trace-gap-73-en.json",
+      "sha256": "7203da020c561ed1177c54d1d473b70e44062e56c94bd4b132c86f60f8446482",
+      "bytes": 963
+    },
+    {
+      "path": "service-snapshot.json",
+      "sha256": "74a7f1b13ad963a644d1a8982975f20fa144cd538754975463809d74bc223005",
+      "bytes": 3999
+    },
+    {
+      "path": "measurement-snapshot.json",
+      "sha256": "9f3ed5c802fde6b1f8eb13b22674b94641b3c62e5ee816bd3ddbeff78e9c8095",
+      "bytes": 3304
+    },
+    {
+      "path": "archive-commit.json",
+      "sha256": "9dead639a0b7e5dc21a97068d459844945e814a6d20bc8920011115629923a85",
+      "bytes": 307
+    },
+    {
+      "path": "selection.json",
+      "sha256": "e854b8cc2d669882e6fdf6189487457662dbecd283ae13068f90aa26f5e39b76",
+      "bytes": 2282
+    }
+  ],
+  "code": [
+    {
+      "path": "finalize_results.py",
+      "sha256": "2e115398ed3f60382fbd7b82768b8e9a701f97a035a06af4584dcf0a12fcf9dc",
+      "bytes": 33523
+    },
+    {
+      "path": "audit_longest_paths.py",
+      "sha256": "4b199dd485b12bf11b7d8015f7c6a40056b3243c710d18bfd678e95c91545a7f",
+      "bytes": 11782
+    }
+  ]
+}

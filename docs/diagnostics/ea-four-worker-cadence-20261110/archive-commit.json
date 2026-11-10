@@ -1,0 +1,7 @@
+{
+  "repository": "/user/weihongliang/worktrees/1108-pre-merge-demo-integration-20261108",
+  "branch": "1108-pre-merge",
+  "commit": "c4af4887",
+  "path": "scripts/session_cadence_replay",
+  "scope": "four scripts and documentation, identical code-freeze hashes; pilot gate validated, full still running"
+}

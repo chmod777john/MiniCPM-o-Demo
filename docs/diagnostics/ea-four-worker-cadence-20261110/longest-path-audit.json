@@ -1,0 +1,326 @@
+{
+  "schema": "ea-cadence-longest-path-audit.v1",
+  "recorded_utc": "2026-11-10T18:38:10.361350+00:00",
+  "phase": "full",
+  "method": "Only subtract intervals within the same monotonic clock, then subtract these durations across nodes; never subtract absolute client and Gateway clocks.",
+  "scope": "client to EA to Gateway and return, including transmission, forwarding and buffering; not an ICMP or pure network propagation RTT. Client websocket sends can finish while bytes remain buffered.",
+  "cases": [
+    {
+      "case_id": "45-en-MB",
+      "session_id": "sess_2f19857b5772",
+      "gap_ms": 3813.710397183897,
+      "previous_and_next_audio": [
+        {
+          "input_id": "input_000075",
+          "unit_index": 75,
+          "client_send_relative_s": 76.56242695264518,
+          "client_receive_relative_s": 101.83464472554624,
+          "client_send_lateness_before_ws_send_ms": 0.8972007781267166,
+          "client_ws_send_completion_minus_deadline_ms": 1.4580823481082916,
+          "client_input_interval_ms": 999.988516792655,
+          "gateway_input_interval_ms": 1329.866293,
+          "uplink_delay_growth_since_input0_ms": 24436.901927330095,
+          "gateway_input_mono_ns": 8689676519273326,
+          "gateway_audio_send_mono_ns": 8689677137884669,
+          "client_send_mono_ms": 3450816.94492884,
+          "client_receive_mono_ms": 3476089.162701741,
+          "gateway_response_seq": 366,
+          "client_response_seq": 367,
+          "response_type": "response.spoken.delta",
+          "response_ordinal": 1,
+          "response_unit_index_verified": true,
+          "response_counts_equal_for_type_unit": true,
+          "client_total_ms": 25272.217773,
+          "gateway_to_audio_ms": 618.611343,
+          "client_gateway_path_ms": 24653.60643,
+          "worker_to_audio_ms": 592.279307,
+          "worker_explicit_queue_to_audio_ms": 0.327443,
+          "payload": {
+            "gateway_wire_bytes": 161036,
+            "input_audio_duration_ms": 880.0,
+            "audio_blob_bytes": 64044,
+            "image_blob_bytes": [
+              56620
+            ],
+            "image_count": 1
+          }
+        },
+        {
+          "input_id": "input_000076",
+          "unit_index": 76,
+          "client_send_relative_s": 77.56183273158967,
+          "client_receive_relative_s": 106.72835512273014,
+          "client_send_lateness_before_ws_send_ms": 0.319918617606163,
+          "client_ws_send_completion_minus_deadline_ms": 0.8638612926006317,
+          "client_input_interval_ms": 999.4057789444923,
+          "gateway_input_interval_ms": 4252.158061,
+          "uplink_delay_growth_since_input0_ms": 27689.654209385597,
+          "gateway_input_mono_ns": 8689680771431387,
+          "gateway_audio_send_mono_ns": 8689681412490593,
+          "client_send_mono_ms": 3451816.3507077843,
+          "client_receive_mono_ms": 3480982.8730989248,
+          "gateway_response_seq": 372,
+          "client_response_seq": 373,
+          "response_type": "response.spoken.delta",
+          "response_ordinal": 1,
+          "response_unit_index_verified": true,
+          "response_counts_equal_for_type_unit": true,
+          "client_total_ms": 29166.522391,
+          "gateway_to_audio_ms": 641.059206,
+          "client_gateway_path_ms": 28525.463184999997,
+          "worker_to_audio_ms": 612.652422,
+          "worker_explicit_queue_to_audio_ms": 0.347991,
+          "payload": {
+            "gateway_wire_bytes": 160648,
+            "input_audio_duration_ms": 1000.0,
+            "audio_blob_bytes": 64044,
+            "image_blob_bytes": [
+              56331
+            ],
+            "image_count": 1
+          }
+        }
+      ],
+      "delta_client_gateway_path_ms": 3871.856754999997,
+      "uplink_delay_growth_between_audio_inputs_ms": 3252.7522820555077,
+      "downlink_delay_growth_between_audio_outputs_ms": 619.1044731838947,
+      "client_send_lateness_max_ms": 4.154186695814133,
+      "client_ws_send_completion_minus_deadline_max_ms": 4.732230678200722,
+      "client_input_interval_max_ms": 1001.8133167177439,
+      "input_ids_order_preserved": true,
+      "response_count_audit_all_equal": true,
+      "gateway_clock_ids": [
+        "5755a22c20364c4c84a43068b00a5a04"
+      ],
+      "gateway_terminal": {
+        "events_attempted": 1623,
+        "dropped_events": 0,
+        "capped_events": 0
+      },
+      "sources": [
+        {
+          "path": "/user/weihongliang/analysis-runs/20261110-ea-four-worker-cadence-benchmark/full/45-en-MB/client-events.jsonl",
+          "sha256": "514b8fc90a6f66b60c8a33f57689169333238a25c4e1dda64bed68672e016409"
+        },
+        {
+          "path": "/user/weihongliang/deploy-runs/20261110-a100-split-jobs-reference/gateway/traces/3615601063c243d995047811db4bf9fd.jsonl",
+          "sha256": "fa3b85f907039e0d3598414ffa3ff26afd0c1aa168266ca58bbf41e20fff23d8"
+        },
+        {
+          "path": "/user/weihongliang/analysis-runs/20261110-ea-four-worker-cadence-benchmark/full/45-en-MB/report.json",
+          "sha256": "3b5f314821fef1cb7fc85406d44d5820326fcfac3b6117799d4a3a9e79ced747"
+        }
+      ]
+    },
+    {
+      "case_id": "13-en",
+      "session_id": "sess_9f7d7b3ab827",
+      "gap_ms": 2954.577114507556,
+      "previous_and_next_audio": [
+        {
+          "input_id": "input_000009",
+          "unit_index": 9,
+          "client_send_relative_s": 10.16549089550972,
+          "client_receive_relative_s": 10.752903243526816,
+          "client_send_lateness_before_ws_send_ms": 0.3931242972612381,
+          "client_ws_send_completion_minus_deadline_ms": 0.7332246750593185,
+          "client_input_interval_ms": 999.5550774037838,
+          "gateway_input_interval_ms": 964.496427,
+          "uplink_delay_growth_since_input0_ms": 9.957151134092783,
+          "gateway_input_mono_ns": 8689587963604000,
+          "gateway_audio_send_mono_ns": 8689588434489863,
+          "client_send_mono_ms": 3386655.6179802865,
+          "client_receive_mono_ms": 3387243.0303283036,
+          "gateway_response_seq": 47,
+          "client_response_seq": 47,
+          "response_type": "response.spoken.delta",
+          "response_ordinal": 1,
+          "response_unit_index_verified": true,
+          "response_counts_equal_for_type_unit": true,
+          "client_total_ms": 587.412348,
+          "gateway_to_audio_ms": 470.885863,
+          "client_gateway_path_ms": 116.52648499999998,
+          "worker_to_audio_ms": 444.03007299999996,
+          "worker_explicit_queue_to_audio_ms": 0.056597,
+          "payload": {
+            "gateway_wire_bytes": 85497,
+            "input_audio_duration_ms": 1000.0,
+            "audio_blob_bytes": 64044,
+            "image_blob_bytes": [],
+            "image_count": 0
+          }
+        },
+        {
+          "input_id": "input_000010",
+          "unit_index": 10,
+          "client_send_relative_s": 11.16608819924295,
+          "client_receive_relative_s": 14.914691062644124,
+          "client_send_lateness_before_ws_send_ms": 0.9633451700210571,
+          "client_ws_send_completion_minus_deadline_ms": 1.3305284082889557,
+          "client_input_interval_ms": 1000.5973037332296,
+          "gateway_input_interval_ms": 2802.989391,
+          "uplink_delay_growth_since_input0_ms": 1812.3492384008623,
+          "gateway_input_mono_ns": 8689590766593391,
+          "gateway_audio_send_mono_ns": 8689591295377598,
+          "client_send_mono_ms": 3387656.2152840197,
+          "client_receive_mono_ms": 3391404.818147421,
+          "gateway_response_seq": 53,
+          "client_response_seq": 53,
+          "response_type": "response.spoken.delta",
+          "response_ordinal": 1,
+          "response_unit_index_verified": true,
+          "response_counts_equal_for_type_unit": true,
+          "client_total_ms": 3748.602864,
+          "gateway_to_audio_ms": 528.784207,
+          "client_gateway_path_ms": 3219.818657,
+          "worker_to_audio_ms": 505.30152,
+          "worker_explicit_queue_to_audio_ms": 0.062492,
+          "payload": {
+            "gateway_wire_bytes": 85497,
+            "input_audio_duration_ms": 1000.0,
+            "audio_blob_bytes": 64044,
+            "image_blob_bytes": [],
+            "image_count": 0
+          }
+        }
+      ],
+      "delta_client_gateway_path_ms": 3103.292172,
+      "uplink_delay_growth_between_audio_inputs_ms": 1802.3920872667704,
+      "downlink_delay_growth_between_audio_outputs_ms": 1300.9000841173079,
+      "client_send_lateness_max_ms": 2.3017972707748413,
+      "client_ws_send_completion_minus_deadline_max_ms": 2.6421938091516495,
+      "client_input_interval_max_ms": 1001.5355609357357,
+      "input_ids_order_preserved": true,
+      "response_count_audit_all_equal": true,
+      "gateway_clock_ids": [
+        "5755a22c20364c4c84a43068b00a5a04"
+      ],
+      "gateway_terminal": {
+        "events_attempted": 1633,
+        "dropped_events": 0,
+        "capped_events": 0
+      },
+      "sources": [
+        {
+          "path": "/user/weihongliang/analysis-runs/20261110-ea-four-worker-cadence-benchmark/full/13-en/client-events.jsonl",
+          "sha256": "3efcdd4f73e96a48c0aa7d53fb6e56a3017bea4dca6c87ef77a1cb49437937bc"
+        },
+        {
+          "path": "/user/weihongliang/deploy-runs/20261110-a100-split-jobs-reference/gateway/traces/11dc38d8fcff43f1959584984ec00210.jsonl",
+          "sha256": "10f8190734d071bd6cca1cad8d4f619b83e40382310eb5ad9842dec7844676ac"
+        },
+        {
+          "path": "/user/weihongliang/analysis-runs/20261110-ea-four-worker-cadence-benchmark/full/13-en/report.json",
+          "sha256": "aaa3f3697c2cd362a6f72ead06b42859792d4f0885edef1e4052a9d968a2b8b5"
+        }
+      ]
+    },
+    {
+      "case_id": "44-en-MB",
+      "session_id": "sess_e5c14635afe9",
+      "gap_ms": 2704.022159874441,
+      "previous_and_next_audio": [
+        {
+          "input_id": "input_000086",
+          "unit_index": 86,
+          "client_send_relative_s": 87.5188737269491,
+          "client_receive_relative_s": 114.65461076237261,
+          "client_send_lateness_before_ws_send_ms": 0.41505880653858185,
+          "client_ws_send_completion_minus_deadline_ms": 1.1053811758756638,
+          "client_input_interval_ms": 999.527158215642,
+          "gateway_input_interval_ms": 1039.632842,
+          "uplink_delay_growth_since_input0_ms": 25409.51506070193,
+          "gateway_input_mono_ns": 8689683473468754,
+          "gateway_audio_send_mono_ns": 8689684099366473,
+          "client_send_mono_ms": 3456804.4016435742,
+          "client_receive_mono_ms": 3483940.1386789978,
+          "gateway_response_seq": 429,
+          "client_response_seq": 430,
+          "response_type": "response.spoken.delta",
+          "response_ordinal": 1,
+          "response_unit_index_verified": true,
+          "response_counts_equal_for_type_unit": true,
+          "client_total_ms": 27135.737035,
+          "gateway_to_audio_ms": 625.897719,
+          "client_gateway_path_ms": 26509.839315999998,
+          "worker_to_audio_ms": 595.4048760000001,
+          "worker_explicit_queue_to_audio_ms": 0.362902,
+          "payload": {
+            "gateway_wire_bytes": 198796,
+            "input_audio_duration_ms": 880.0,
+            "audio_blob_bytes": 64044,
+            "image_blob_bytes": [
+              84942
+            ],
+            "image_count": 1
+          }
+        },
+        {
+          "input_id": "input_000087",
+          "unit_index": 87,
+          "client_send_relative_s": 88.51983483694494,
+          "client_receive_relative_s": 118.43863292224705,
+          "client_send_lateness_before_ws_send_ms": 0.9099934250116348,
+          "client_ws_send_completion_minus_deadline_ms": 2.0664911717176437,
+          "client_input_interval_ms": 1000.961109995842,
+          "gateway_input_interval_ms": 2855.541732,
+          "uplink_delay_growth_since_input0_ms": 27264.095682706087,
+          "gateway_input_mono_ns": 8689686329010486,
+          "gateway_audio_send_mono_ns": 8689686966816969,
+          "client_send_mono_ms": 3457805.36275357,
+          "client_receive_mono_ms": 3487724.160838872,
+          "gateway_response_seq": 435,
+          "client_response_seq": 436,
+          "response_type": "response.spoken.delta",
+          "response_ordinal": 1,
+          "response_unit_index_verified": true,
+          "response_counts_equal_for_type_unit": true,
+          "client_total_ms": 29918.798085,
+          "gateway_to_audio_ms": 637.806483,
+          "client_gateway_path_ms": 29280.991602,
+          "worker_to_audio_ms": 599.997196,
+          "worker_explicit_queue_to_audio_ms": 0.393947,
+          "payload": {
+            "gateway_wire_bytes": 201784,
+            "input_audio_duration_ms": 1000.0,
+            "audio_blob_bytes": 64044,
+            "image_blob_bytes": [
+              87183
+            ],
+            "image_count": 1
+          }
+        }
+      ],
+      "delta_client_gateway_path_ms": 2771.1522860000005,
+      "uplink_delay_growth_between_audio_inputs_ms": 1854.5806220041582,
+      "downlink_delay_growth_between_audio_outputs_ms": 916.5716638744393,
+      "client_send_lateness_max_ms": 4.099756479263306,
+      "client_ws_send_completion_minus_deadline_max_ms": 4.7142598778009415,
+      "client_input_interval_max_ms": 1001.869572326541,
+      "input_ids_order_preserved": true,
+      "response_count_audit_all_equal": true,
+      "gateway_clock_ids": [
+        "5755a22c20364c4c84a43068b00a5a04"
+      ],
+      "gateway_terminal": {
+        "events_attempted": 1725,
+        "dropped_events": 0,
+        "capped_events": 0
+      },
+      "sources": [
+        {
+          "path": "/user/weihongliang/analysis-runs/20261110-ea-four-worker-cadence-benchmark/full/44-en-MB/client-events.jsonl",
+          "sha256": "c5fdbc138fe148a801a0def45853d3e2c51e644ad0393bdf104ad8e3582ab85d"
+        },
+        {
+          "path": "/user/weihongliang/deploy-runs/20261110-a100-split-jobs-reference/gateway/traces/0560cba962364b5aa2998fd2209cef17.jsonl",
+          "sha256": "a9e03c66f2a62a11383f1429698401b327bccdb1e8d7e9ea6880aa1c267f2aaa"
+        },
+        {
+          "path": "/user/weihongliang/analysis-runs/20261110-ea-four-worker-cadence-benchmark/full/44-en-MB/report.json",
+          "sha256": "d2fe37a7f6c9dd5ff2c3b49ffbf55f4d71d071013c67fa6896d2c6076c86f18e"
+        }
+      ]
+    }
+  ]
+}

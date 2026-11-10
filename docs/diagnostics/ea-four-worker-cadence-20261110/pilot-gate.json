@@ -1,0 +1,70 @@
+{
+  "all_four_completed": true,
+  "all_four_reports_ready": true,
+  "distinct_worker_hosts": 4,
+  "four_session_overlap_ms": 47698.722412109375,
+  "cases": [
+    {
+      "case_id": "101-zh-MB",
+      "session_id": "sess_1d2100c288de",
+      "created_wall_ms": 1794331396100.9944,
+      "closed_wall_ms": 1794331454500.045,
+      "worker": {
+        "host": "10.156.12.25",
+        "port": 20120,
+        "gpu_id": 3
+      },
+      "completed": true,
+      "evidence_ready": true,
+      "predicted_underflow_count": 2,
+      "predicted_underflow_ms": 1159.0020583570022
+    },
+    {
+      "case_id": "18-zh",
+      "session_id": "sess_62f8baa0e3e9",
+      "created_wall_ms": 1794331396218.6907,
+      "closed_wall_ms": 1794331463493.8005,
+      "worker": {
+        "host": "10.156.12.231",
+        "port": 20120,
+        "gpu_id": 0
+      },
+      "completed": true,
+      "evidence_ready": true,
+      "predicted_underflow_count": 4,
+      "predicted_underflow_ms": 483.2880295068076
+    },
+    {
+      "case_id": "51-zh",
+      "session_id": "sess_08d433c0d84f",
+      "created_wall_ms": 1794331396080.9272,
+      "closed_wall_ms": 1794331455446.047,
+      "worker": {
+        "host": "10.156.12.32",
+        "port": 20120,
+        "gpu_id": 1
+      },
+      "completed": true,
+      "evidence_ready": true,
+      "predicted_underflow_count": 4,
+      "predicted_underflow_ms": 1415.7923053205068
+    },
+    {
+      "case_id": "54-en",
+      "session_id": "sess_b39a518fde65",
+      "created_wall_ms": 1794331406801.3225,
+      "closed_wall_ms": 1794331481181.2126,
+      "worker": {
+        "host": "10.156.12.9",
+        "port": 20120,
+        "gpu_id": 2
+      },
+      "completed": true,
+      "evidence_ready": true,
+      "predicted_underflow_count": 5,
+      "predicted_underflow_ms": 738.998636975893
+    }
+  ],
+  "full_job_id": 1539367,
+  "full_submitted_utc": "2026-11-10T17:25:41.029159Z"
+}
