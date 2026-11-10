@@ -9,14 +9,9 @@ description: 在 Cybertron deploy 池部署 O5 A100 双卡服务，独立管理 
 
 ## 参数参考 Job
 
-默认参考 **1531587**（2026-11-10，双 A100、12 CPU、256 GiB），其 venv 和推理配置沿用 8 卡服务 1516032/1516033；Unit 1 秒、budget 45/25、quality、revised TTS、默认滑窗 off 与旧 9045 一致。
-
-参考目录：`/user/weihongliang/deploy-runs/20261110-omni-dpo-1109-ea/step264/`。
-
-- 读取 `job_entry.sh`、`config.json`、`profile.json`，继承 venv、基础镜像、TP2、加速配置和 Unit 策略。以 `instances/0/logs/backend.log` 的加载配置核对实际生效值，不能只看 shell 环境变量。
-- 物料版本看 `effective-source-binding.json`：HF `528cb102`、Accel `93c5b7dc`，Demo 在 `ca995d2e` 基础上有 `a67fcf0b` 修复；Job 描述和 `source-freeze.json` 只写了 Demo 基准版本。
-- 新部署替换权重及对应 Profile 身份、模型名、代码路径、运行目录、Job/Worker ID 和 EA 登记；不要默认复制参考 Job 的 step264 权重。推理参数有调整时列明与参考的差异。
-- 参考 Job 的 Gateway、Worker、心跳同属一个 GPU Job，且未启用 `O5_NETWORK_TRACE_DIR`。新部署按本 skill 拆分 Job，并显式开启下表的时间轨迹。
+Gateway **1538940**；双卡 Worker **1538944–1538947**。
+部署目录：`/user/weihongliang/deploy-runs/20261110-a100-split-jobs-reference/`。
+启动参数和 venv 看 `common.env`，加速配置看 `config.json`，Unit 策略看 `profile.json`，版本与 Job 信息看 `deployment.json`。
 
 ## 1. 固定输入与环境
 
