@@ -1089,10 +1089,9 @@ async def _realtime_entry(
         await ws.close(code=1008, reason=f"Unsupported realtime mode: {mode}")
         return
 
-    max_duration_s: Optional[float] = (
-        None if ws.query_params.get("ordinary_reconnect") == "1"
-        else (1200 if mode in ("video", "omni") else 2400)
-    )
+    # Sessions are unlimited by default for every realtime mode (omni/audio, FC/no-FC).
+    # An operator can still opt into a cap explicitly through the environment.
+    max_duration_s: Optional[float] = None
     override = os.environ.get("FC_API_SESSION_MAX_DURATION_S")
     if override is not None:
         max_duration_s = float(override) or None

@@ -49,11 +49,8 @@ async def test_realtime_mode_and_timeout_survive_retained_transport(
     )
     assert captured["source_mode"] == mode
     assert captured["socket"] is (retained_socket if retained else ws)
-    expected_duration = (
-        float(override) if override is not None
-        else None if retained
-        else 2400 if mode == "audio" else 1200
-    )
+    # No mode has a default cap; only an explicit environment override applies.
+    expected_duration = float(override) if override is not None else None
     assert captured["max_duration_s"] == expected_duration
     assert captured["pool"] is pool
     if retained:
