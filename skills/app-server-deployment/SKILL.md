@@ -33,6 +33,7 @@ description: 在 Cybertron 无 GPU Job 中构建并部署 Jemio App server 和 G
 | `PLAYGROUND_SESSION_STORAGE_DIR` | `$RUN/sessions` | App server 保存的共享会话录制 |
 | `PLAYGROUND_CLIENT_TRACE_DIR` | `$RUN/traces` | 浏览器上传的 trace／播放诊断 |
 | `VITE_CLIENT_TRACE_UPLOAD` | `1`，构建前设置 | 默认开启浏览器 trace 上传 |
+| `PLAYGROUND_APPLY_DEFAULT_PRESET_ONCE` | `1`（按需） | 页面进入时忽略旧 localStorage，以默认 preset 初始化一次 |
 
 进程 stdout/stderr 分别重定向到 `logs/<role>.log`，构建输出写 `logs/build.log`；录制与 trace 由实际操作／上传产生，不要求空闲时已有文件。旧参考部署的目录命名不同，定位时以其启动脚本为准。
 
@@ -50,6 +51,8 @@ description: 在 Cybertron 无 GPU Job 中构建并部署 Jemio App server 和 G
 启动脚本在 build 前设置这些值，并传给 App server；更换子路径需要重新构建，不能只改运行时变量。根入口构建不保证能直接用于子路径入口。
 
 构建成功后先启动 Gallery，再启动 Node `server/production.ts`。配置 `PLAYGROUND_GALLERY_TARGET`、`PLAYGROUND_UICARD_TARGET` 指向 Gallery，`PLAYGROUND_AUDIO_ROOT` 指向参考音频目录；搜索使用 `AGENT_SEARCH_PROVIDER=serp` 和已有工具配置。入口脚本监督子进程并在退出时清理。
+
+需要人工评测避免浏览器遗留设置时，设置 `PLAYGROUND_DEFAULT_PRESET=<preset-id>` 与 `PLAYGROUND_APPLY_DEFAULT_PRESET_ONCE=1`；服务返回的 preset catalog 会让本次页面进入以该 preset 重置一次，之后用户仍可修改。
 
 ## FRP 入口
 
