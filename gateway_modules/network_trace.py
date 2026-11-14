@@ -1,7 +1,8 @@
 """Optional, payload-free Gateway timing trace.
 
-The recorder uses a bounded in-memory queue and a background writer. Failure or
-backpressure drops diagnostic events; it must never affect WebSocket forwarding.
+The recorder uses a background writer. Active sessions are persisted without
+queue or file-size caps so long sessions remain diagnostically complete;
+failures still never affect WebSocket forwarding.
 """
 from __future__ import annotations
 
@@ -20,17 +21,9 @@ from typing import Any, Dict, Optional
 logger = logging.getLogger(__name__)
 
 SCHEMA = "network-trace.v1"
-MAX_SESSION_BYTES = 8 * 1024 * 1024
-MAX_TOTAL_BYTES = 512 * 1024 * 1024
-MAX_SESSION_FILES = 2000
-RETENTION_SECONDS = 7 * 24 * 60 * 60
-QUEUE_SIZE = 4096
-INPUT_START_MAX_ENTRIES = 1024
-INPUT_START_TTL_NS = 120 * 1_000_000_000
 _SAFE_ID = re.compile(r"[^A-Za-z0-9_.-]+")
 _CLOCK_ID = uuid.uuid4().hex
 _STORAGE_LOCK = threading.Lock()
-_SUMMARY_RESERVE_BYTES = 1024
 _LAST_PRUNE_NS: Dict[str, int] = {}
 
 
@@ -94,19 +87,13 @@ def metadata_from_obj(frame: Any, *, byte_count: Optional[int] = None) -> Dict[s
 
 
 class InputStartWindow:
-    """Bounded input start times used for one-to-many worker output correlation."""
+    """Input start times used for one-to-many worker output correlation."""
 
-    def __init__(self, *, max_entries: int = INPUT_START_MAX_ENTRIES, ttl_ns: int = INPUT_START_TTL_NS):
-        self.max_entries = max_entries
-        self.ttl_ns = ttl_ns
+    def __init__(self):
         self._starts: "OrderedDict[str, int]" = OrderedDict()
 
     def _prune(self, now_ns: int) -> None:
-        expired = [key for key, start in self._starts.items() if now_ns - start > self.ttl_ns]
-        for key in expired:
-            self._starts.pop(key, None)
-        while len(self._starts) > self.max_entries:
-            self._starts.popitem(last=False)
+        del now_ns
 
     def put(self, related_frame_id: str, start_ns: int) -> None:
         self._prune(start_ns)
@@ -122,29 +109,12 @@ class InputStartWindow:
 
 
 def _prune(directory: Path) -> None:
-    """Best-effort retention and total-cap cleanup, performed only at startup."""
-    try:
-        files = sorted(
-            (p for p in directory.glob("*.jsonl") if p.is_file()),
-            key=lambda p: p.stat().st_mtime,
-        )
-        now = time.time()
-        total = sum(p.stat().st_size for p in files)
-        while files and (
-            len(files) > MAX_SESSION_FILES
-            or total > MAX_TOTAL_BYTES
-            or now - files[0].stat().st_mtime > RETENTION_SECONDS
-        ):
-            oldest = files.pop(0)
-            size = oldest.stat().st_size
-            oldest.unlink(missing_ok=True)
-            total -= size
-    except Exception:
-        logger.debug("network trace retention cleanup failed", exc_info=True)
+    """Compatibility hook; active trace files are no longer pruned."""
+    del directory
 
 
 class GatewayTrace:
-    """One connection's bounded trace stream; disabled unless explicitly configured."""
+    """One connection's complete trace stream; disabled unless configured."""
 
     def __init__(self, directory: str, *, identity: Dict[str, Any], node: str = "gateway"):
         self.directory = Path(directory)
@@ -156,7 +126,7 @@ class GatewayTrace:
         self.node = node
         self.api_session_id: Optional[str] = None
         self._seq = {"up": 0, "down": 0, "internal": 0}
-        self._queue: asyncio.Queue = asyncio.Queue(maxsize=QUEUE_SIZE)
+        self._queue: asyncio.Queue = asyncio.Queue()
         self._path = self.directory / f"{self.connection_id}.jsonl"
         self._bytes_written = 0
         self._closed = False
@@ -205,12 +175,9 @@ class GatewayTrace:
         if metadata:
             record.update(metadata)
         record.update(extra)
-        try:
-            self._queue.put_nowait(record)
-        except asyncio.QueueFull:
-            # Never await queue capacity on the WebSocket path.
-            self._dropped_events += 1
-            return
+        # Never await the writer on the WebSocket path. The queue is
+        # intentionally unbounded so a long session is not silently truncated.
+        self._queue.put_nowait(record)
 
     async def _writer(self) -> None:
         try:
@@ -245,11 +212,8 @@ class GatewayTrace:
                 try:
                     lines = []
                     size = self._bytes_written
-                    for index, event in enumerate(batch):
+                    for event in batch:
                         line = (json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
-                        if size + len(line) > MAX_SESSION_BYTES - _SUMMARY_RESERVE_BYTES:
-                            self._capped_events += len(batch) - index
-                            break
                         lines.append(line)
                         size += len(line)
                     if lines:

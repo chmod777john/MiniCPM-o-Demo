@@ -1,8 +1,8 @@
 """Opt-in, payload-free local timing trace for Worker/backend WebSockets.
 
-The recorder is deliberately best-effort: a bounded in-memory queue drops
-events under pressure, and file errors never propagate into request handling.
-Only explicitly allow-listed metadata can enter the trace.
+The recorder writes complete active sessions without queue or file-size caps;
+file errors still never propagate into request handling. Only explicitly
+allow-listed metadata can enter the trace.
 """
 from __future__ import annotations
 
@@ -17,16 +17,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 SCHEMA = "network-trace.v1"
-QUEUE_SIZE = 2048
-MAX_FILE_BYTES = 8 * 1024 * 1024
-MAX_FILES = 2000
-MAX_TOTAL_BYTES = 512 * 1024 * 1024
-RETENTION_SECONDS = 7 * 24 * 60 * 60
-PRUNE_INTERVAL_NS = 5 * 1_000_000_000
 _STORAGE_LOCK = threading.Lock()
-_LAST_PRUNE_NS = 0
 _CLOCK_ID = uuid.uuid4().hex
-_SUMMARY_RESERVE_BYTES = 1024
 _SAFE_ID = re.compile(r"[^A-Za-z0-9_.:-]+")
 _SAFE_FIELDS = {
     "direction", "stage", "frame_type", "frame_kind", "related_frame_id", "session_id",
@@ -120,7 +112,7 @@ class LocalNetworkTrace:
         self.trace_id = _safe_id(trace_id)
         self.connection_id = uuid.uuid4().hex
         self.session_id: Optional[str] = None
-        self._queue: asyncio.Queue[Optional[dict[str, Any]]] = asyncio.Queue(maxsize=QUEUE_SIZE)
+        self._queue: asyncio.Queue[Optional[dict[str, Any]]] = asyncio.Queue()
         self._path = Path(directory) / node / f"{self.connection_id}.jsonl"
         self._root = Path(directory)
         self._bytes_written = 0
@@ -158,11 +150,7 @@ class LocalNetworkTrace:
                 row[key] = _safe_id(value, 160)
             elif isinstance(value, (int, float)) and not isinstance(value, bool):
                 row[key] = value
-        try:
-            self._queue.put_nowait(row)
-        except asyncio.QueueFull:
-            self._dropped_events += 1
-            return
+        self._queue.put_nowait(row)
 
     async def _writer(self) -> None:
         try:
@@ -194,11 +182,8 @@ class LocalNetworkTrace:
                 if batch:
                     lines: list[bytes] = []
                     size = self._bytes_written
-                    for index, row in enumerate(batch):
+                    for row in batch:
                         line = (json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
-                        if size + len(line) > MAX_FILE_BYTES - _SUMMARY_RESERVE_BYTES:
-                            self._capped_events += len(batch) - index
-                            break
                         lines.append(line)
                         size += len(line)
                     if lines:
@@ -236,34 +221,11 @@ class LocalNetworkTrace:
             self._prune_locked()
 
     def _prune(self, *, force: bool = False) -> None:
-        """Apply process/directory-wide retention from the background task."""
-        with _STORAGE_LOCK:
-            self._prune_locked(force=force)
+        """Compatibility hook; active trace files are no longer pruned."""
+        del force
 
     def _prune_locked(self, *, force: bool = False) -> None:
-        global _LAST_PRUNE_NS
-        now_ns = time.monotonic_ns()
-        if not force and now_ns - _LAST_PRUNE_NS < PRUNE_INTERVAL_NS:
-            return
-        _LAST_PRUNE_NS = now_ns
-        try:
-            files = sorted(
-                (path for path in self._root.glob("*/*.jsonl") if path.is_file()),
-                key=lambda path: path.stat().st_mtime,
-            )
-            now = time.time()
-            total = sum(path.stat().st_size for path in files)
-            while files and (
-                len(files) > MAX_FILES
-                or total > MAX_TOTAL_BYTES
-                or now - files[0].stat().st_mtime > RETENTION_SECONDS
-            ):
-                oldest = files.pop(0)
-                size = oldest.stat().st_size
-                oldest.unlink(missing_ok=True)
-                total -= size
-        except Exception:
-            return
+        del force
 
     async def close(self) -> None:
         self._closed = True

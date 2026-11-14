@@ -109,10 +109,8 @@ def test_writer_close_drains_empty_queue_without_timeout(tmp_path):
     asyncio.run(run())
 
 
-def test_trace_loss_and_storage_cap_are_explicit(tmp_path, monkeypatch):
+def test_trace_does_not_drop_or_cap_events(tmp_path):
     import gateway_modules.network_trace as module
-    monkeypatch.setattr(module, "QUEUE_SIZE", 2)
-    monkeypatch.setattr(module, "MAX_SESSION_BYTES", 4096)
 
     async def run():
         trace = GatewayTrace(str(tmp_path), identity={"trace_id": "loss-test"})
@@ -120,9 +118,9 @@ def test_trace_loss_and_storage_cap_are_explicit(tmp_path, monkeypatch):
             trace.emit("frame", mono_ns=n)
         await trace.close()
         rows = [json.loads(line) for line in trace._path.read_text().splitlines()]
-        assert rows[-1]["dropped_events"] == 8
+        assert len(rows) == 11
+        assert rows[-1]["dropped_events"] == 0
         assert rows[-1]["events_attempted"] == 10
-        assert trace._path.stat().st_size <= module.MAX_SESSION_BYTES
 
         trace = GatewayTrace(str(tmp_path), identity={"trace_id": "cap-test"})
         for n in range(80):
@@ -130,7 +128,8 @@ def test_trace_loss_and_storage_cap_are_explicit(tmp_path, monkeypatch):
             await asyncio.sleep(0.001)
         await trace.close()
         rows = [json.loads(line) for line in trace._path.read_text().splitlines()]
-        assert rows[-1]["capped_events"] > 0
-        assert trace._path.stat().st_size <= module.MAX_SESSION_BYTES
+        assert len(rows) == 81
+        assert rows[-1]["capped_events"] == 0
+        assert rows[-1]["events_attempted"] == 80
 
     asyncio.run(run())
