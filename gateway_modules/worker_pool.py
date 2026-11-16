@@ -77,6 +77,8 @@ class WorkerConnection:
     capabilities: Optional[List[str]] = None
     draining: bool = False
     """摘流中：不再接新会话，手上的会话照常跑完（见 ``WorkerPool.set_draining``）。"""
+    remove_when_idle: bool = False
+    """摘流后在最后一个会话结束时从池中移除。仅用于外部缩容请求。"""
     model_info: Dict[str, Any] = field(default_factory=dict)
     """加载的模型摘要（注册方提供），供 ``/v1/info`` 与控制面板展示。"""
     removed: bool = False
@@ -583,15 +585,32 @@ class WorkerPool:
         """摘流 / 恢复一个 Worker；返回该 Worker，未知 ID 返回 None。
 
         摘流只影响「接不接新会话」（``is_idle`` 为 False），不打断在跑会话；
-        健康检查也不会清掉这个标记。恢复后立即尝试调度排队中的请求。
+        健康检查也不会清掉这个标记。传入 False 可恢复接单并立即尝试调度排队中的请求。
         """
         worker = self.workers.get(worker_id)
         if worker is None:
             return None
         worker.draining = draining
+        if not draining:
+            worker.remove_when_idle = False
         logger.info("Worker %s draining=%s", worker_id, draining)
         if not draining:
             self._dispatch_next()
+        return worker
+
+    def drain_and_remove(self, worker_id: str) -> Optional[WorkerConnection]:
+        """摘流并在空闲时移出池，供外部缩容接口使用。
+
+        忙碌 Worker 保留到当前会话释放；空闲 Worker 立即移除。该操作不可通过
+        ``set_draining(..., False)`` 恢复，若需要重新接单应重新注册 Worker。
+        """
+        worker = self.workers.get(worker_id)
+        if worker is None:
+            return None
+        worker.remove_when_idle = True
+        self.set_draining(worker_id, True)
+        if worker.status == GatewayWorkerStatus.IDLE:
+            self.remove_worker(worker_id)
         return worker
 
     # ---------- 移除 ----------
@@ -760,6 +779,12 @@ class WorkerPool:
             worker.status = GatewayWorkerStatus.OFFLINE
         else:
             worker.mark_idle()
+
+        # Internal drain requests do not go through the control-plane manager.
+        # Remove a drained Worker as soon as its last session releases so the
+        # pool count and subsequent placement decisions reflect the drain.
+        if worker.remove_when_idle and not worker.removed and worker.status == GatewayWorkerStatus.IDLE:
+            self.remove_worker(worker.worker_id)
 
         # 更新 EMA
         if request_type and duration_s is not None and duration_s > 0:

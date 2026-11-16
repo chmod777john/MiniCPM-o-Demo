@@ -355,7 +355,12 @@ async def drain_worker(worker_id: str, payload: WorkerDrainRequest):
     if endpoint_registry is None:
         raise HTTPException(status_code=503, detail="Service not ready")
     found = endpoint_registry.find_worker(worker_id)
-    worker = found[1].set_draining(worker_id, payload.draining) if found else None
+    if found:
+        pool = found[1]
+        worker = (pool.drain_and_remove(worker_id) if payload.draining
+                  else pool.set_draining(worker_id, False))
+    else:
+        worker = None
     if worker is None:
         raise HTTPException(status_code=404, detail=f"unknown worker {worker_id}")
     return {"ok": True, "worker": worker.to_info()}

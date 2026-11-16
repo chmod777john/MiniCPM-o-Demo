@@ -86,8 +86,8 @@ Gateway：
 应用 Profile 使用 `load_fc_deployment_profile()` + `apply_fc_deployment_profile_environment()`。同池所有 Worker 的完整 `model_info` 必须一致，实例差异放 `labels`。检查注册回执、`/workers`、`/status` 和 `/v1/info` 的模型及容量；Gateway 重启后需要重新注册 Worker。
 
 - 扩容：新建双卡 Job → 就绪 → PUT 注册。
-- 缩容：`POST /internal/workers/<id>/drain`，体为 `{"draining":true}` → 等现有会话结束 → 停对应 Job。`false` 恢复接单。当前没有 HTTP DELETE Worker 接口。
-- drain 后可用数立即减少，总注册数保留；例如空闲 8/8 摘流两个会变成 6/8，EA 探活后同步。
+- 缩容：`POST /internal/workers/<id>/drain`，体为 `{"draining":true}` → 禁止新会话；空闲 Worker 立即从池移除，忙碌 Worker 在现有会话结束后移除 → 再停对应 Job。该路径的移除不可用 `false` 恢复，若需重新接单应重新注册 Worker。
+- 控制面板的 `drain` 保留可恢复的摘流标记，由控制面在 Worker 空闲后显式移除并停止 Job；不要把两条路径混用。
 
 ## 5. 接入 EA 并交付
 

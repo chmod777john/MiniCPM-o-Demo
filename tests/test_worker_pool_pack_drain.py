@@ -113,7 +113,26 @@ class TestDrain:
         pool.set_draining(w.worker_id, True)
         assert w.is_busy                          # 在跑会话不受影响
         pool.release_worker(w, request_type="omni_duplex", duration_s=1.0)
-        assert w.status == GatewayWorkerStatus.IDLE and not w.is_idle   # 空闲了但仍不接单
+        assert w.status == GatewayWorkerStatus.IDLE and not w.removed
+        assert pool.get_worker(w.worker_id) is w                         # 可由 set_draining(False) 恢复
+
+    def test_drain_removes_idle_worker_immediately(self):
+        pool = make_pool({"10.0.0.2": 1, "10.0.0.3": 1})
+        w = pool.workers["10.0.0.2-0"]
+        pool.drain_and_remove(w.worker_id)
+        assert w.removed
+        assert pool.get_worker(w.worker_id) is None
+        assert len(pool.workers) == 1
+        assert pool._get_idle_worker("omni_duplex").worker_id == "10.0.0.3-0"
+
+    def test_drain_and_remove_waits_for_busy_session(self):
+        pool = make_pool({"10.0.0.2": 1})
+        w = pool.workers["10.0.0.2-0"]
+        w.mark_busy(GatewayWorkerStatus.DUPLEX_ACTIVE, "omni_duplex")
+        pool.drain_and_remove(w.worker_id)
+        assert pool.get_worker(w.worker_id) is w and w.draining and not w.removed
+        pool.release_worker(w, request_type="omni_duplex", duration_s=1.0)
+        assert pool.get_worker(w.worker_id) is None and w.removed
 
     def test_undrain_dispatches_waiting_request(self):
         import asyncio
