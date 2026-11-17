@@ -225,12 +225,12 @@
                 <div class="sw-settings" id="basicSlidingSettings" hidden>
                     <div class="cg-row inline" data-tip="Basic mode starts pruning above the high watermark and stops at the low watermark.">
                         <span class="cg-label" id="basicHighLabel" style="flex:none;">Start pruning above</span>
-                        <input type="number" class="cg-input-sm" id="basicWindowHighTokens" value="8000" min="1" max="262144" step="256">
+                        <input type="number" class="cg-input-sm" id="basicWindowHighTokens" value="32768" min="1" max="262144" step="256">
                         <span style="font-size:10px;color:#888;">tok</span>
                     </div>
                     <div class="cg-row inline" data-tip="Basic mode removes old units until the cache is at or below this value.">
                         <span class="cg-label" id="basicLowLabel" style="flex:none;">Retain down to</span>
-                        <input type="number" class="cg-input-sm" id="basicWindowLowTokens" value="6000" min="1" max="262144" step="256">
+                        <input type="number" class="cg-input-sm" id="basicWindowLowTokens" value="24576" min="1" max="262144" step="256">
                         <span style="font-size:10px;color:#888;">tok</span>
                     </div>
                 </div>
