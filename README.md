@@ -153,3 +153,10 @@ export DEMO_AUDIO_ROOTS=/path/to/reference-audio-directory
 
 - **单卡**：使用 `scripts/start_o5_cctl_service.sh`，设置 `O5_DEPLOY_MODE=single_eager` 或 `single_opt`，并同步调整运行配置；本地启动设 `ENABLE_FRP=0`。`single_eager` 直接运行外部 HF，`single_opt` 可通过 `O5_ACCELERATION_PATH` 接入 accel。显存需能容纳完整模型和运行缓存。
 - **Docker**：按 [固定 pip 安装说明](docker/external-hf/pip/README.md) 准备环境输入；[assemble_sources.py](docker/external-hf/assemble_sources.py) 从三个干净 checkout 打包源代码和页面资产，并记录实际 commit 与文件哈希到 `materials/source-manifest.json`。打包前自行选定配套版本，脚本不会自动切换到 `materials.lock.json` 指定的 commit。权重与声码器资产按部署配置挂载。
+
+部署 skill：
+
+- [LIS 镜像构建与部署](skills/lis-image-deployment/SKILL.md)：Pro5000 全量构建、官方上传、复用权重、模板启动与模型选择排障。
+- [Cybertron 模型服务](skills/deploy-cybertron-service/SKILL.md)：Gateway / Worker 分 Job 部署。
+- [EA 服务管理](skills/ea-service/SKILL.md)：注册、心跳与下线。
+- [Jemio App server](skills/app-server-deployment/SKILL.md)：页面部署、录制、browser trace 与 CNAP 入口。
