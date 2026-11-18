@@ -7,8 +7,8 @@ export const apiPrefix = '/api/demos/playground';
 const defaultCatalog = fileURLToPath(new URL('./cases.json', import.meta.url));
 const defaultAudioRoot = fileURLToPath(new URL('../../../assets/ref_audio/', import.meta.url));
 const audioFiles: Record<string, string> = {
-  'signature-zh': 'ref_minicpm_signature.wav',
-  'voice-en': 'ref_en_dlc_1.wav',
+  zh_fix: 'zh_fix.wav',
+  en_fix: 'en_fix.wav',
 };
 
 type Environment = Record<string, string | undefined>;
@@ -38,7 +38,7 @@ export function applicationHandler(env: Environment = process.env) {
       return true;
     }
     try {
-      const audio = path.match(/^\/api\/demos\/playground\/audio\/([a-z0-9-]+)$/);
+      const audio = path.match(/^\/api\/demos\/playground\/audio\/([a-z0-9_-]+)$/);
       if (audio && audioFiles[audio[1]]) {
         const data = await readFile(resolve(audioRoot, audioFiles[audio[1]]));
         res.writeHead(200, {

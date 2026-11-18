@@ -3,4 +3,4 @@ order: 2
 name: "English Call"
 description: "English voice assistant"
 system_prompt: "Streaming Omni Conversation."
-ref_audio_path: "assets/ref_audio/ref_en_dlc_1.wav"
+ref_audio_path: "assets/ref_audio/en_fix.wav"

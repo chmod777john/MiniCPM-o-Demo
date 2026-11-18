@@ -108,7 +108,7 @@ CLI arguments > config.json > Pydantic defaults
 
 | Field | Type | Default | Description |
 |------|------|--------|------|
-| `ref_audio_path` | str | `assets/ref_audio/ref_minicpm_signature.wav` | Default TTS reference audio path |
+| `ref_audio_path` | str | `assets/ref_audio/zh_fix.wav` | Default TTS reference audio path |
 | `playback_delay_ms` | int | 200 | Frontend audio playback delay (ms); higher values are smoother but add latency |
 
 #### service — Service Configuration
@@ -154,7 +154,7 @@ CLI arguments > config.json > Pydantic defaults
     "attn_implementation": "auto"
   },
   "audio": {
-    "ref_audio_path": "assets/ref_audio/ref_minicpm_signature.wav",
+    "ref_audio_path": "assets/ref_audio/zh_fix.wav",
     "playback_delay_ms": 200,
     "chat_vocoder": "token2wav"
   },

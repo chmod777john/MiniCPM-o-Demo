@@ -306,7 +306,7 @@ BackendInitParams =
     "device": "cuda:0",
     "attn_implementation": "flash_attention_2",
     "default_voice": {
-      "ref_audio_path": "assets/ref_audio/ref_minicpm_signature.wav"
+      "ref_audio_path": "assets/ref_audio/zh_fix.wav"
     }
   },
   "defaults": {

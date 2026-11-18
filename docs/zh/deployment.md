@@ -108,7 +108,7 @@ CLI 参数 > config.json > Pydantic 默认值
 
 | 字段 | 类型 | 默认值 | 说明 |
 |------|------|--------|------|
-| `ref_audio_path` | str | `assets/ref_audio/ref_minicpm_signature.wav` | 默认 TTS 参考音频路径 |
+| `ref_audio_path` | str | `assets/ref_audio/zh_fix.wav` | 默认 TTS 参考音频路径 |
 | `playback_delay_ms` | int | 200 | 前端音频播放延迟（ms），越大越平滑但延迟越高 |
 
 #### service — 服务配置
@@ -154,7 +154,7 @@ CLI 参数 > config.json > Pydantic 默认值
     "attn_implementation": "auto"
   },
   "audio": {
-    "ref_audio_path": "assets/ref_audio/ref_minicpm_signature.wav",
+    "ref_audio_path": "assets/ref_audio/zh_fix.wav",
     "playback_delay_ms": 200,
     "chat_vocoder": "token2wav"
   },

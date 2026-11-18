@@ -108,7 +108,7 @@ sequenceDiagram
     "ls_mode": "explicit",
     "sample_rate": 16000
   },
-  "ref_audio_path": "assets/ref_audio/ref_minicpm_signature.wav"
+  "ref_audio_path": "assets/ref_audio/zh_fix.wav"
 }
 ```
 

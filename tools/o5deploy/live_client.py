@@ -8,7 +8,7 @@ import numpy as np
 
 WORKTREE = os.environ["WORKTREE"]; sys.path.insert(0, WORKTREE)
 PORT = int(os.environ.get("PORT", "22500")); N = int(os.environ.get("N_UNITS", "10"))
-REF = os.path.join(WORKTREE, "assets/ref_audio/ref_minicpm_signature.wav")
+REF = os.path.join(WORKTREE, "assets/ref_audio/zh_fix.wav")
 V = os.path.join(WORKTREE, "assets/samples/compile.mp4")
 
 def prep_media():
