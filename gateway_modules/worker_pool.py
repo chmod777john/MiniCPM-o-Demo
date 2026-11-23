@@ -609,7 +609,9 @@ class WorkerPool:
             return None
         worker.remove_when_idle = True
         self.set_draining(worker_id, True)
-        if worker.status == GatewayWorkerStatus.IDLE:
+        # A worker whose process is already gone cannot release a session.
+        # Remove it immediately so the registry reflects the requested drain.
+        if worker.status in (GatewayWorkerStatus.IDLE, GatewayWorkerStatus.OFFLINE):
             self.remove_worker(worker_id)
         return worker
 

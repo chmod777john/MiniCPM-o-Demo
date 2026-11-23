@@ -83,6 +83,15 @@ def test_removed_busy_worker_is_not_resurrected_on_release() -> None:
     asyncio.run(go())
 
 
+def test_drain_and_remove_removes_offline_worker_immediately() -> None:
+    pool = _pool()
+    worker = _add_idle(pool, "w1")
+    worker.status = GatewayWorkerStatus.OFFLINE
+
+    assert pool.drain_and_remove("w1") is worker
+    assert "w1" not in pool.workers
+
+
 def test_failed_release_marks_offline_instead_of_idle() -> None:
     async def go() -> None:
         pool = _pool()
