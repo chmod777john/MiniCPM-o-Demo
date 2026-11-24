@@ -1,6 +1,6 @@
-# Pro5000 全量构建与 LIS 上传命令
+# Pro5000 按需构建与 LIS 上传命令
 
-核对日期：2026-11-18。以下命令以这次实际执行的 rootless Podman 路线为例。路径与版本是变量，运行前按本次任务设置；只读 `--help` 确认当前 lisctl 支持的参数。
+核对日期：2026-11-18。默认先复用已核验的兼容镜像做小范围 overlay；只有运行时、依赖、ABI、LIS 合同或可复现性要求发生变化时，才执行本文的全量构建命令。以下命令以这次实际执行的 rootless Podman 路线为例。路径与版本是变量，运行前按本次任务设置；只读 `--help` 确认当前 lisctl 支持的参数。
 
 ## 连接 Pro5000
 
@@ -72,7 +72,11 @@ python3 "$RUN/context/docker/external-hf/pip/assemble_installation.py" \
 
 输出为 `requirements-install.lock` / `installation-manifest.json`。Dockerfile 的 pip 使用 `--no-index --no-deps --require-hashes`。当前配方有两项明确的 metadata 例外：utils 要求 librosa 0.9.0 而运行环境为 0.11.0，及原始 decord wheel 的内部平台 tag。不能写成 `pip check` 无冲突，也不能扩大允许列表。
 
-## 同步与全量构建
+## 同步与全量构建（仅在需要时）
+
+如果只是应用代码、静态资源或配置的小改动，先选择已核验的 Worker 镜像 digest，按主 skill 的构建策略使用 `Dockerfile.overlay` 或 `Dockerfile.app-overlay`，并把 `BASE_IMAGE`、刷新文件清单和新 digest 写入运行记录。不要为了这类改动重新准备全部 apt、CUDA 和 wheel 输入。
+
+以下是需要完整重建时的流程：
 
 设置新任务的远端绝对路径 `P5_RUN`，示例 `/data/weihongliang/o5-lis-<release>`。路径保持无空格。创建自己的目录后同步源码和原始包字节：
 

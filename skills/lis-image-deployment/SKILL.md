@@ -1,11 +1,20 @@
 ---
 name: lis-image-deployment
-description: 在 Pro5000 构建 O5 三物料 Worker/Gateway 镜像，使用 lisctl 上传 LIS、复用已有权重并派生模板启动服务；包含全量构建、Podman 远程上传和单模型注册排障。
+description: 在 Pro5000 按需构建或增量更新 O5 三物料 Worker/Gateway 镜像，使用 lisctl 上传 LIS、复用已有权重并派生模板启动服务；包含镜像复用、全量构建、Podman 远程上传和单模型注册排障。
 ---
 
 # O5 镜像构建与 LIS 部署
 
 适用于 HF `fc` + Accel `hf-fc-accel` + Demo `demo-adapter-fc` 的 Pro5000 TP2 镜像。Cybertron 直接运行源码用 [deploy-cybertron-service](../deploy-cybertron-service/SKILL.md)；Jemio 页面用 [app-server-deployment](../app-server-deployment/SKILL.md)。LIS 与 EA 是不同的服务登记系统，上传 LIS 不会自动完成 EA 注册。
+
+## 构建策略（先读）
+
+**默认优先复用已有的兼容镜像，不能因为看到本 skill 就每次从头构建。** 开始前先查已有 Worker/Gateway 资产、镜像 digest、物料 commit 和运行状态：
+
+- 如果只是静态页面、配置或少量应用代码变化，且 HF、Accel、Python/CUDA 运行时、native wheel、端口和 LIS 合同都没有变化，优先以已验证的 Worker 镜像为 `BASE_IMAGE` 做小范围 overlay；Gateway 继续从对应 Worker 镜像派生。
+- 复用已有镜像时记录基底镜像的不可变 digest、overlay 使用的文件清单、源码 commit 和新的镜像 digest。不得把未核验的旧镜像或不同 Worker/Gateway 配对直接登记到 LIS。
+- 只有在 HF/Accel 运行时代码或 ABI 变化、依赖/CUDA/native wheel/base digest 变化、LIS 启动合同变化、已有镜像无法核验，或用户明确要求可复现全量重建时，才走下面的全量构建路线。
+- 全量构建路线仍然使用固定输入、离线安装和无缓存构建；它是按需的验收手段，不是默认动作。
 
 ## 选择步骤与验收范围
 
@@ -24,7 +33,7 @@ description: 在 Pro5000 构建 O5 三物料 Worker/Gateway 镜像，使用 lisc
 
 - 确认用户选定的分支与完整 commit，不用同名目录推断分支。本机 `/user/weihongliang/demo-adapter-fc` 是旧 archive checkout；2026-11-17 实际 `demo-adapter-fc` worktree 在 `/user/weihongliang/worktrees/demo-adapter-fc-external-only-20261019`。每次以 Git 为准。
 - 建立独立 `$RUN` 和 Pro5000 `$P5_RUN`，本机通常在 `deploy-runs/`，Pro5000 在 `/data/weihongliang/`。记录 owner、源码状态、工具版本、命令和日志。新建 worktree 按工作区要求写 `worktree-readme.md`。
-- 全量构建使用仓库 [Dockerfile](../../docker/external-hf/Dockerfile)；它从固定官方 Python base 创建全新 venv，安装 Debian、CUDA 和锁定 wheel。`Dockerfile.overlay` / `app-overlay` 不属于从基础镜像全量重建。
+- 需要全量重建时使用仓库 [Dockerfile](../../docker/external-hf/Dockerfile)；它从固定官方 Python base 创建全新 venv，安装 Debian、CUDA 和锁定 wheel。小改动优先使用 `Dockerfile.overlay` 或 `Dockerfile.app-overlay`，并明确记录 `BASE_IMAGE` 和刷新文件清单。
 - 复用经 SHA256 核验的原始下载包、固定源码编译的 native wheel 是本次已验证方式；没有恢复旧 site-packages。这不等于本轮重新编译了所有 native wheel。
 - 遵守用户的原样重建要求：遇到需要修改 Dockerfile、依赖版本、构建逻辑或未验证平台配置的非简单问题，保存命令和原始错误后询问；不要自行切包版本、绕过检查或扩大改动。普通已授权的打包、上传及只读排障继续执行。
 
@@ -34,7 +43,7 @@ description: 在 Pro5000 构建 O5 三物料 Worker/Gateway 镜像，使用 lisc
 
 Pro5000 当前无公网地址；优先使用已有连接。Mac 可达 `10.20.1.39:22` 时，用 Mac 到开发机的反向 SSH 转发；不要继续使用旧公网 IP。机器的 `docker` 可能只是 rootless Podman wrapper，先确认工具。
 
-Worker 使用全量 Dockerfile，Gateway 使用 `Dockerfile.gateway-role` 固定 `O5_ROLE=gateway`。不能把默认 Worker role 镜像直接登记为 Gateway。
+全量构建时 Worker 使用全量 Dockerfile；增量构建时 Worker 使用对应的 overlay Dockerfile。两种路线的 Gateway 都使用 `Dockerfile.gateway-role` 固定 `O5_ROLE=gateway`，不能把默认 Worker role 镜像直接登记为 Gateway。
 
 上传使用 `lisctl image upload` 的官方 Docker API 入口。Pro5000 上启动任务专属 Podman Unix socket，通过 SSH 转发到本机，再设置 `DOCKER_HOST` 和 `DOCKER_API_VERSION=1.41`。镜像层由远端引擎直接推到 LIS 管理的 SWR；不需要再经 Docker Hub 中转，也不手工提取推送凭据。两个资产分别填 `--component-role worker|gateway`，共用实际 `--publisher-release-id`。
 
