@@ -321,6 +321,10 @@ class MiniCPMO(BaseMiniCPMO):
         from core.schemas.duplex import DuplexConfig
         validated = ExternalO5DuplexConfig(**config)
         options = validated.model_dump(exclude_unset=True)
+        # Apply API defaults for these options even when the client omits them.
+        options.update(validated.model_dump(include={
+            "sliding_window_mode", "ls_strict_unit", "max_slice_nums",
+        }))
         window_class = canonical_module("utils").DuplexWindowConfig
         window_fields = {field.name for field in fields(window_class)}
         if not hasattr(self, "_ordinary_window_default"):
