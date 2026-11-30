@@ -455,6 +455,7 @@ class PyTorchBackend:
         tool_responses: Optional[List[FcToolResponse]] = None,
         input_events: Optional[List[FcInputEvent]] = None,
         sample_rate: int = 16000,
+        max_slice_nums: int = 1,
     ) -> Any:
         """Prefill 一个 Unit。
 
@@ -470,6 +471,7 @@ class PyTorchBackend:
                 tool_responses=tool_responses,
                 input_events=input_events,
                 sample_rate=sample_rate,
+                max_slice_nums=max_slice_nums,
             )
         )
 
@@ -539,6 +541,7 @@ class PyTorchBackend:
         spoken_token_ids: List[int],
         non_spoken_token_ids: List[int],
         deferred_non_spoken_close: bool,
+        max_slice_nums: int = 1,
     ) -> Any:
         """Deterministically feed one historical FC Duplex Unit."""
 
@@ -548,6 +551,7 @@ class PyTorchBackend:
             frame_list=frame_list,
             tool_responses=tool_responses,
             sample_rate=sample_rate,
+            max_slice_nums=max_slice_nums,
             spoken_token_ids=spoken_token_ids,
             non_spoken_token_ids=non_spoken_token_ids,
             deferred_non_spoken_close=deferred_non_spoken_close,

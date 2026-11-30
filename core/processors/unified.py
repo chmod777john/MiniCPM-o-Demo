@@ -2308,6 +2308,7 @@ class FcDuplexView:
             frame_list=request.frame_list,
             tool_responses=tool_events or None,
             sample_rate=request.sample_rate,
+            max_slice_nums=request.max_slice_nums,
         )
         result = dict(result)
         result["tool_events"] = list(tool_events)
@@ -2471,6 +2472,7 @@ class FcDuplexView:
         spoken_token_ids: List[int],
         non_spoken_token_ids: List[int],
         deferred_non_spoken_close: bool,
+        max_slice_nums: int = 1,
     ) -> FcDuplexUnitInfo:
         """Deterministically feed one historical Unit without sampling outputs."""
 
@@ -2480,6 +2482,7 @@ class FcDuplexView:
             frame_list=frame_list,
             tool_responses=tool_responses,
             sample_rate=sample_rate,
+            max_slice_nums=max_slice_nums,
             spoken_token_ids=spoken_token_ids,
             non_spoken_token_ids=non_spoken_token_ids,
             deferred_non_spoken_close=deferred_non_spoken_close,
@@ -2596,6 +2599,7 @@ class FcDuplexView:
                     audio_data=base64.b64encode(chunk.astype(np.float32).tobytes()).decode("utf-8"),
                     tool_responses=responses or None,
                     sample_rate=sample_rate,
+                    max_slice_nums=task_input.config.max_slice_nums,
                 ))
                 spoken_step = self.streaming_spoken_generate(FcSpokenGenerateRequest(
                     max_tokens=task_input.config.max_spoken_tokens,
