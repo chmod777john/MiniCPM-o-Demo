@@ -58,8 +58,7 @@ Listen/Speak 状态：
 
 这是一个"启动保护期"，确保模型在开始时先听用户说完一段话，而不是立即开始回复。
 
-- 默认值：3（即前 3 秒强制 listen）
-- 设置为 0：模型立即自主判断
+- 默认值：0，模型从第一个 Unit 开始自主判断
 - 真实场景中，我们不知道用户会说多长时间，所以这是一个固定的配置值
 
 **[CRITICAL] System Prompt 格式**：
@@ -171,7 +170,7 @@ class DuplexConfig(BaseModel):
     
     - 作用：前 N 次 streaming_generate() 强制返回 listen 状态
     - 目的：确保模型先听完用户说的一段话，再开始回复
-    - 默认值：3（即前 3 秒）
+    - 默认值：0（从第一个 Unit 开始自主判断）
     
     为什么不根据音频长度动态设置？
     - 真实场景中，我们不知道用户会说多长时间
@@ -206,9 +205,9 @@ class DuplexConfig(BaseModel):
     
     # [CRITICAL] 启动保护期
     force_listen_count: int = Field(
-        3, 
+        0,
         ge=0, 
-        description="强制 listen 的次数（固定配置，默认 3）"
+        description="会话开头强制 listen 的 Unit 数"
     )
     
     # LLM 生成参数

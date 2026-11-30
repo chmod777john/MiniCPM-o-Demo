@@ -20,10 +20,10 @@ class ExternalO5DuplexConfig(DuplexConfig):
     verify_mode: bool = False
     ls_decision_mode: Literal["legacy", "binary"] = "legacy"
     speak_threshold: float = Field(0.5, gt=0, lt=1)
-    ls_strict_unit: bool = False
+    ls_strict_unit: bool = True
     ls_log_prob: bool = False
     tts_repetition_penalty: float = Field(1.05, ge=1)
 
-    max_slice_nums: int = Field(1, ge=1, le=9)
+    max_slice_nums: int = Field(2, ge=1, le=9)
     strategy_hd: bool = False
     strategy_hd_max_slice_nums: int = Field(4, ge=1, le=9)
