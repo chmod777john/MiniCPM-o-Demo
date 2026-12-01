@@ -104,6 +104,12 @@ class FcDuplexConfig(BaseModel):
     tool_format: str = Field("minicpm4_xml", description="SDK tool serialization format")
     unit_sec: float = Field(1.0, gt=0.0, description="Seconds per duplex unit")
     sample_rate: int = Field(16000, gt=0, description="Input audio sample rate")
+    max_slice_nums: int = Field(
+        1,
+        ge=1,
+        le=9,
+        description="Maximum number of HD image slices for the current FC Omni Unit",
+    )
     max_spoken_tokens: int = Field(24, ge=1, description="Max spoken tokens per unit")
     non_spoken_budget_per_unit: Optional[int] = Field(
         None,
@@ -274,6 +280,12 @@ class FcDuplexPrefillRequest(BaseModel):
         ),
     )
     sample_rate: int = Field(16000, gt=0, description="Input audio sample rate")
+    max_slice_nums: int = Field(
+        1,
+        ge=1,
+        le=9,
+        description="Maximum number of HD image slices for the current FC Omni Unit",
+    )
 
     @model_validator(mode="after")
     def validate_single_event_field(self) -> "FcDuplexPrefillRequest":

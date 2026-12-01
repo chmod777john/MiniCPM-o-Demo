@@ -139,6 +139,7 @@ class FcDuplexSessionRuntime:
         self._tts_pad_protocol = "legacy"
         self._decoding_policy = "raise_protocol_error"
         self._sample_rate = 16000
+        self._max_slice_nums = 1
         self._system_prefill: Optional[Dict[str, Any]] = None
         self._input_queue: asyncio.Queue[Dict[str, Any]] = asyncio.Queue()
         self._trace_enqueue_ns: Dict[str, int] = {}
@@ -344,6 +345,10 @@ class FcDuplexSessionRuntime:
                 f"invalid fc_duplex tts_pad_protocol: {self._tts_pad_protocol!r}（只能是 legacy / revised）"
             )
         self._sample_rate = int(config.get("sample_rate", params.get("sample_rate", 16000)) or 16000)
+        self._max_slice_nums = _resolve_max_slice_nums(
+            _coalesce(config.get("max_slice_nums"), params.get("max_slice_nums")),
+            field_name="max_slice_nums",
+        )
         self._tools = list(prepare_request.system.tools)
         prepare_result = await asyncio.to_thread(
             self.backend.fc_duplex_prepare,
@@ -409,6 +414,7 @@ class FcDuplexSessionRuntime:
             "decoding_policy": self._decoding_policy,
             "checkpoint_profile_id": self._checkpoint_profile_id,
             "input_mode": self._input_mode,
+            "max_slice_nums": self._max_slice_nums,
         }
 
     @property
@@ -491,12 +497,17 @@ class FcDuplexSessionRuntime:
                 _extract_frame_base64_list(payload)
             ).frame_list
             sample_rate = int(payload.get("sample_rate") or self._sample_rate)
+            max_slice_nums = _resolve_max_slice_nums(
+                _coalesce(payload.get("max_slice_nums"), self._max_slice_nums),
+                field_name="input.max_slice_nums",
+            )
             await asyncio.to_thread(
                 self.backend.fc_duplex_replay_completed_unit,
                 audio_data=audio_base64,
                 frame_list=frame_list,
                 tool_responses=list(unit.tool_events) or None,
                 sample_rate=sample_rate,
+                max_slice_nums=max_slice_nums,
                 spoken_token_ids=unit.spoken_token_ids,
                 non_spoken_token_ids=unit.non_spoken_token_ids,
                 deferred_non_spoken_close=unit.deferred_non_spoken_close,
@@ -728,6 +739,10 @@ class FcDuplexSessionRuntime:
         input_events = list(self._pending_input_events)
         self._pending_input_events.clear()
         sample_rate = int(payload.get("sample_rate") or self._sample_rate)
+        max_slice_nums = _resolve_max_slice_nums(
+            _coalesce(payload.get("max_slice_nums"), self._max_slice_nums),
+            field_name="input.max_slice_nums",
+        )
         unit_index = self._audio_dump_unit_seq
         self._audio_dump_unit_seq += 1
         if self.trace:
@@ -758,6 +773,7 @@ class FcDuplexSessionRuntime:
             frame_list=frame_list,
             input_events=input_events or None,
             sample_rate=sample_rate,
+            max_slice_nums=max_slice_nums,
         )
         if self.trace:
             self.trace.emit("unit_stage_finished", direction="worker_runtime", stage="prefill", input_id=input_id, unit_index=unit_index, duration_ns=time.monotonic_ns() - stage_started_ns)
@@ -2004,6 +2020,22 @@ def _optional_positive_int(value: Any, *, field_name: str) -> Optional[int]:
         raise RuntimeError(f"{field_name} must be a positive integer") from exc
     if parsed <= 0:
         raise RuntimeError(f"{field_name} must be a positive integer")
+    return parsed
+
+
+def _resolve_max_slice_nums(value: Any, *, field_name: str) -> int:
+    """解析 FC Omni 当前 Unit 的切片上限。"""
+
+    if value is None or value == "":
+        return 1
+    if isinstance(value, bool):
+        raise RuntimeError(f"{field_name} must be an integer in [1, 9]")
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError(f"{field_name} must be an integer in [1, 9]") from exc
+    if parsed < 1 or parsed > 9:
+        raise RuntimeError(f"{field_name} must be an integer in [1, 9]")
     return parsed
 
 
