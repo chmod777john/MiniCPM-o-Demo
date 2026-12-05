@@ -42,6 +42,7 @@ from gateway_modules.models import (
 from gateway_modules.worker_pool import WorkerPool, WorkerConnection
 from gateway_modules.endpoints import DEFAULT_ENDPOINT, EndpointError, EndpointRegistry
 from gateway_modules.model_catalog import ModelCatalogError, catalog_entries, pool_model_id
+from gateway_modules.binary_media import BinaryMedia
 from gateway_modules.live_sessions import LiveSession, LiveSessionRegistry
 from runtime.protocol import API_INPUT_MODES, API_PROTOCOL_VERSION
 from gateway_modules.network_trace import InputStartWindow, create_gateway_trace, frame_metadata, metadata_from_obj
@@ -425,6 +426,12 @@ async def _api_worker_passthrough_ws(
     client_frames: "asyncio.Queue[Optional[tuple]]" = asyncio.Queue()
     client_gone = asyncio.Event()
 
+    binary_media = (
+        BinaryMedia()
+        if request_type != "chat" and ws.query_params.get("binary_input") == "1"
+        else None
+    )
+
     async def read_client() -> None:
         try:
             while True:
@@ -724,6 +731,20 @@ async def _api_worker_passthrough_ws(
                 if item is None:
                     return                      # 客户端断开
                 recv, raw, recv_mono, seq, metadata = item
+                if isinstance(raw, bytes) and binary_media is not None:
+                    wire_bytes = len(raw)
+                    try:
+                        frame = binary_media.decode(raw)
+                    except ValueError:
+                        await gateway_send({
+                            "type": "error",
+                            "error": {"code": "invalid_binary_input", "message": "Invalid binary input.append"},
+                        })
+                        await ws.close(code=1003, reason="Invalid binary input.append")
+                        return
+                    raw = json.dumps(frame, separators=(",", ":"))
+                    if trace:
+                        metadata = metadata_from_obj(frame, byte_count=wire_bytes)
                 sent: Optional[float] = None
                 send_start = time.monotonic_ns()
                 if trace:
@@ -758,6 +779,10 @@ async def _api_worker_passthrough_ws(
                 frame = _as_frame(raw)
                 if frame.get("type") == "session.created":
                     ensure_recorder(frame.get("session_id"))
+                    if binary_media is not None:
+                        binary_media.ready = True
+                        frame["binary_input"] = {"version": 1, "audio_codecs": binary_media.codecs}
+                        raw = json.dumps(frame, ensure_ascii=False, separators=(",", ":"))
                 sent: Optional[float] = None
                 if trace:
                     metadata = metadata_from_obj(frame, byte_count=len(raw) if isinstance(raw, str) and raw.isascii() else len(raw.encode("utf-8")) if isinstance(raw, str) else len(raw))
@@ -864,6 +889,8 @@ async def _api_worker_passthrough_ws(
                     await worker_ws.close()
                 except Exception:
                     pass
+            if binary_media is not None:
+                binary_media.close()
             live_sessions.unregister(live)
             duration = (datetime.now() - task_start).total_seconds()
             pool.release_worker(worker, request_type=request_type, duration_s=duration)

@@ -19,9 +19,9 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PYTHONPATH=/app
 
-# 轻量系统依赖:curl 仅用于健康检查
+# curl for health checks, libopus for binary realtime input
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        curl \
+        curl libopus0 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
