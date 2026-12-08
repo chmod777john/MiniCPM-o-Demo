@@ -42,7 +42,7 @@ from .models import (
     EtaConfig,
     EtaStatus,
 )
-from runtime.protocol import DEFAULT_WORKER_CAPABILITIES, capability_for_request
+from runtime.protocol import BACKEND_FATAL_FIELD, DEFAULT_WORKER_CAPABILITIES, capability_for_request
 
 logger = logging.getLogger("gateway.worker_pool")
 
@@ -448,10 +448,16 @@ class WorkerPool:
         if self._client is None:
             return
 
+        endpoint = worker.endpoint
         try:
             resp = await self._client.get(f"{worker.url}/health", timeout=5.0)
+            if self.workers.get(worker.worker_id) is not worker or worker.endpoint != endpoint:
+                return
             if resp.status_code == 200:
                 data = resp.json()
+                if data.get(BACKEND_FATAL_FIELD) is True:
+                    self.quarantine_worker(worker, endpoint=endpoint)
+                    return
                 raw_status = data.get("worker_status", "idle")
 
                 status_map = {
@@ -489,7 +495,8 @@ class WorkerPool:
                 worker.status = GatewayWorkerStatus.ERROR
         except Exception as e:
             logger.warning(f"Health check failed for {worker.worker_id}: {e}")
-            worker.status = GatewayWorkerStatus.OFFLINE
+            if self.workers.get(worker.worker_id) is worker and worker.endpoint == endpoint:
+                worker.status = GatewayWorkerStatus.OFFLINE
 
     # ========== 路由策略 ==========
 
@@ -616,6 +623,12 @@ class WorkerPool:
         return worker
 
     # ---------- 移除 ----------
+
+    def quarantine_worker(self, worker: WorkerConnection, *, endpoint: str) -> None:
+        """Remove only the registered instance that reported the fatal fault."""
+        if self.workers.get(worker.worker_id) is worker and worker.endpoint == endpoint:
+            logger.error("Quarantining worker %s after backend failure", worker.worker_id)
+            self.remove_worker(worker.worker_id)
 
     def remove_worker(self, worker_id: str) -> Optional[WorkerConnection]:
         """把 Worker 移出池；返回它，未知 ID 返回 None。

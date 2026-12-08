@@ -25,6 +25,8 @@ import numpy as np
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 
 from core.processors.backend_factory import create_backend
+from runtime.input_audio import extract_audio_base64
+from runtime.protocol import BACKEND_FATAL_FIELD
 from py_backend.media import decode_audio_base64, decode_frame_base64_list
 from py_backend.voice import resolve_duplex_voice_refs
 from py_backend.fc_duplex_runtime import FcDuplexSessionRuntime, InputModeError, fc_duplex_enabled
@@ -129,22 +131,6 @@ def _extract_frame_base64_list(payload: Dict[str, Any]) -> Optional[list[str]]:
     return out or None
 
 
-def _extract_audio_base64(payload: Dict[str, Any]) -> Optional[str]:
-    for key in ("audio_base64", "audio_data"):
-        value = payload.get(key)
-        if isinstance(value, str) and value:
-            return value
-
-    audio = payload.get("audio")
-    if isinstance(audio, str) and audio:
-        return audio
-    if isinstance(audio, dict):
-        value = audio.get("data") or audio.get("base64") or audio.get("audio_base64")
-        if isinstance(value, str) and value:
-            return value
-    return None
-
-
 def _result_metrics(result: Any, base: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     metrics = dict(base or {})
     for attr, key in (
@@ -185,17 +171,36 @@ def _fatal_reason(error: BaseException) -> tuple[str, Dict[str, Any]]:
     return "backend_error", {"message": str(error)}
 
 
+class BackendUnavailableError(RuntimeError):
+    """The backend cannot safely take a new session."""
+
+
+def _is_fatal_cuda_error(error: Optional[BaseException]) -> bool:
+    while error is not None:
+        message = str(error).lower()
+        if "cuda" in message and any(marker in message for marker in (
+            "device-side assert", "illegal memory access", "unspecified launch failure",
+            "operation not permitted when stream is capturing",
+        )):
+            return True
+        error = error.__cause__
+    return False
+
+
 @dataclass
 class BackendServerState:
     backend: Any
     sessions: Dict[str, "BackendProtocolSession"] = field(default_factory=dict)
     active_session_id: Optional[str] = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    fatal: bool = False
 
     async def register(self, session: "BackendProtocolSession") -> None:
         async with self.lock:
+            if self.fatal:
+                raise BackendUnavailableError("backend requires restart")
             if self.active_session_id is not None:
-                raise RuntimeError("backend already has an active session")
+                raise BackendUnavailableError("backend already has an active session")
             self.active_session_id = session.session_id
             self.sessions[session.session_id] = session
 
@@ -331,16 +336,27 @@ class BackendProtocolSession:
         if self.mode == "turn_based":
             self._chat_cancel.set()
             await self._chat_generation_done.wait()
-        await self._drain_finalize()
-
-        if self.mode == "full_duplex":
-            if self._fc_runtime is not None:
-                await self._fc_runtime.close()
-            else:
-                with suppress(Exception):
-                    await asyncio.to_thread(self.backend.duplex_stop)
-                await self._drain_finalize()
-                await asyncio.to_thread(self.backend.duplex_cleanup)
+        try:
+            await self._drain_finalize()
+            if self.state.fatal:
+                return
+            if self.mode == "full_duplex":
+                if self._fc_runtime is not None:
+                    await self._fc_runtime.close()
+                else:
+                    try:
+                        await asyncio.to_thread(self.backend.duplex_stop)
+                    except Exception as exc:
+                        if _is_fatal_cuda_error(exc):
+                            raise
+                    await asyncio.to_thread(self.backend.duplex_cleanup)
+        except Exception as exc:
+            if not _is_fatal_cuda_error(exc):
+                raise
+            self.state.fatal = True
+            reason, diagnostic = _fatal_reason(exc)
+            await self.fatal(reason, diagnostic=diagnostic, backend_fatal=True, cleanup=False)
+            return
 
         if emit_event:
             with suppress(Exception):
@@ -355,6 +371,8 @@ class BackendProtocolSession:
         *,
         message: Optional[str] = None,
         diagnostic: Optional[Dict[str, Any]] = None,
+        backend_fatal: bool = False,
+        cleanup: bool = True,
     ) -> None:
         logger.error("fatal backend session termination: session=%s reason=%s message=%s", self.session_id, reason, message)
         self.closed = True
@@ -366,11 +384,12 @@ class BackendProtocolSession:
                 session_id=self.session_id,
                 reason=reason,
                 diagnostic=diagnostic,
+                **{BACKEND_FATAL_FIELD: True if backend_fatal else None},
             )
         with suppress(Exception):
             await self.ws.close(code=1011, reason=reason)
         with suppress(Exception):
-            if self.mode == "full_duplex":
+            if cleanup and self.mode == "full_duplex":
                 if self._fc_runtime is not None:
                     await self._fc_runtime.close()
                 else:
@@ -382,20 +401,23 @@ class BackendProtocolSession:
     async def _handle_fc_runtime_fatal(self, error: Exception) -> None:
         """Close the protocol connection from the detached FC queue worker."""
 
-        if self.closed:
+        backend_fatal = _is_fatal_cuda_error(error)
+        if backend_fatal:
+            self.state.fatal = True
+        if self.closed and not backend_fatal:
             return
         self.closed = True
+        if not backend_fatal:
+            try:
+                await self._fc_runtime.cleanup_failed_session()
+            except Exception as exc:
+                if _is_fatal_cuda_error(exc):
+                    self.state.fatal = backend_fatal = True
+                    error = exc
+                else:
+                    logger.exception("FC backend cleanup failed")
         reason, diagnostic = _fatal_reason(error)
-        with suppress(Exception):
-            await self.send(
-                "session.closed",
-                session_id=self.session_id,
-                reason=reason,
-                diagnostic=diagnostic,
-            )
-        with suppress(Exception):
-            await self.ws.close(code=1011, reason=reason)
-        await self.state.forget(self.session_id)
+        await self.fatal(reason, diagnostic=diagnostic, backend_fatal=backend_fatal, cleanup=False)
 
     async def _init_duplex(self, params: Dict[str, Any]) -> None:
         if fc_duplex_enabled(params):
@@ -656,6 +678,8 @@ class BackendProtocolSession:
                     input_id=input_id,
                 )
             await self._wait_finalize()
+            if self.closed:
+                return
             if self.trace:
                 self.trace.emit(
                     "previous_finalize_wait_finished",
@@ -663,7 +687,7 @@ class BackendProtocolSession:
                     input_id=input_id,
                     duration_ns=time.monotonic_ns() - finalize_wait_started_ns,
                 )
-            audio_base64 = _extract_audio_base64(payload)
+            audio_base64 = extract_audio_base64(payload)
             if not audio_base64:
                 raise RuntimeError("full_duplex input requires audio")
 
@@ -932,6 +956,12 @@ class BackendProtocolSession:
                 metrics["finalize_ms"] = round((time.perf_counter() - finalize_start) * 1000, 3)
                 await self.send("response.metrics", session_id=self.session_id,
                                 input_id=input_id, unit_finalized=True, **metrics)
+            except Exception as exc:
+                if not _is_fatal_cuda_error(exc):
+                    raise
+                self.state.fatal = True
+                reason, diagnostic = _fatal_reason(exc)
+                await self.fatal(reason, diagnostic=diagnostic, backend_fatal=True, cleanup=False)
             finally:
                 self._finalize_done.set()
 
@@ -976,7 +1006,9 @@ app = FastAPI(title="modeling.o5 Backend Protocol Server", lifespan=lifespan)
 @app.get("/health")
 async def health() -> Dict[str, Any]:
     return {
-        "status": "ready" if _backend is not None else "loading",
+        "status": "error" if _server_state and _server_state.fatal else (
+            "ready" if _backend is not None else "loading"
+        ),
         "backend": "pytorch",
         "worker_status": getattr(_backend, "status", None),
         "active_session_id": _server_state.active_session_id if _server_state else None,
@@ -1068,9 +1100,17 @@ async def backend_ws(ws: WebSocket) -> None:
             with suppress(Exception):
                 await ws.close(code=1008, reason="resume_failed")
     except Exception as exc:
+        backend_fatal = _is_fatal_cuda_error(exc)
+        if backend_fatal:
+            _server_state.fatal = True
         if session is not None:
             reason, diagnostic = _fatal_reason(exc)
-            await session.fatal(reason, message=str(exc), diagnostic=diagnostic)
+            admission_failed = isinstance(exc, BackendUnavailableError)
+            await session.fatal(
+                reason, message=str(exc), diagnostic=diagnostic,
+                backend_fatal=backend_fatal or admission_failed,
+                cleanup=not (backend_fatal or admission_failed),
+            )
         else:
             with suppress(Exception):
                 await ws.close(code=1011, reason="backend_error")
@@ -1096,6 +1136,11 @@ async def close_session(session_id: str, request: Request) -> Dict[str, Any]:
             reason = str(body["reason"])
 
     await session.close(reason=reason)
+    if _server_state.fatal:
+        return {
+            "type": "session.closed", "session_id": session_id, "reason": "backend_error",
+            BACKEND_FATAL_FIELD: True,
+        }
     return {"ok": True, "session_id": session_id, "closed": True}
 
 

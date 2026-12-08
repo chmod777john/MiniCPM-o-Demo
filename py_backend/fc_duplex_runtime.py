@@ -46,6 +46,7 @@ from core.fc_duplex.system_input import (
     FcSystemContentInput,
     FcSystemContentV4Input,
 )
+from runtime.input_audio import extract_audio_base64
 from py_backend.media import decode_audio_base64, decode_frame_base64_list
 from gateway_modules.worker_backend_trace import LocalNetworkTrace
 
@@ -492,7 +493,7 @@ class FcDuplexSessionRuntime:
                 )
         for unit in plan.units:
             payload = unit.input_payload
-            audio_base64 = _extract_audio_base64(payload)
+            audio_base64 = extract_audio_base64(payload)
             frame_list = decode_frame_base64_list(
                 _extract_frame_base64_list(payload)
             ).frame_list
@@ -638,7 +639,7 @@ class FcDuplexSessionRuntime:
         )
 
     async def enqueue_audio_input(self, payload: Dict[str, Any]) -> None:
-        audio_base64 = _extract_audio_base64(payload)
+        audio_base64 = extract_audio_base64(payload)
         if not audio_base64:
             raise RuntimeError("fc_duplex input requires audio")
         _validate_unit_frames(self._input_mode, _extract_frame_base64_list(payload))
@@ -705,8 +706,6 @@ class FcDuplexSessionRuntime:
                     raise
                 self._closed = True
                 await self._on_fatal(exc)
-                await self._dump_model_trace(reason="runtime_error")
-                await asyncio.to_thread(self.backend.fc_duplex_cleanup)
                 return
             finally:
                 self._input_queue.task_done()
@@ -731,7 +730,7 @@ class FcDuplexSessionRuntime:
         enqueued_ns = self._trace_enqueue_ns.pop(str(input_id or ""), None)
         queue_wait_ns = max(0, unit_t0_ns - enqueued_ns) if enqueued_ns is not None else None
         self._response_id = self._response_id or str(payload.get("response_id") or f"resp_{uuid.uuid4().hex[:12]}")
-        audio_base64 = _extract_audio_base64(payload)
+        audio_base64 = extract_audio_base64(payload)
         self._next_input_event.clear()
         if self._non_spoken_scheduling == "latency" and not self._input_queue.empty():
             self._next_input_event.set()
@@ -894,6 +893,10 @@ class FcDuplexSessionRuntime:
                 unit_index=unit_index,
                 duration_ns=time.monotonic_ns() - unit_t0_ns,
             )
+
+    async def cleanup_failed_session(self) -> None:
+        await self._dump_model_trace(reason="runtime_error")
+        await asyncio.to_thread(self.backend.fc_duplex_cleanup)
 
     async def close(self) -> None:
         self._closed = True
@@ -2456,21 +2459,6 @@ def _extract_frame_base64_list(payload: Dict[str, Any]) -> Optional[list[str]]:
             if data:
                 out.append(data)
     return out or None
-
-
-def _extract_audio_base64(payload: Dict[str, Any]) -> Optional[str]:
-    for key in ("audio_base64", "audio_data"):
-        value = payload.get(key)
-        if isinstance(value, str) and value:
-            return value
-    audio = payload.get("audio")
-    if isinstance(audio, str) and audio:
-        return audio
-    if isinstance(audio, dict):
-        value = audio.get("data") or audio.get("base64") or audio.get("audio_base64")
-        if isinstance(value, str) and value:
-            return value
-    return None
 
 
 def _safe_decode_audio_base64(audio_base64: Optional[str]) -> Optional[np.ndarray]:

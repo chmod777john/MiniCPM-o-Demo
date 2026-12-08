@@ -44,7 +44,8 @@ from gateway_modules.endpoints import DEFAULT_ENDPOINT, EndpointError, EndpointR
 from gateway_modules.model_catalog import ModelCatalogError, catalog_entries, pool_model_id
 from gateway_modules.binary_media import BinaryMedia
 from gateway_modules.live_sessions import LiveSession, LiveSessionRegistry
-from runtime.protocol import API_INPUT_MODES, API_PROTOCOL_VERSION
+from runtime.input_audio import extract_audio_base64, validate_pcm_audio
+from runtime.protocol import API_INPUT_MODES, API_PROTOCOL_VERSION, BACKEND_FATAL_FIELD
 from gateway_modules.network_trace import InputStartWindow, create_gateway_trace, frame_metadata, metadata_from_obj
 logging.basicConfig(
     level=logging.INFO,
@@ -621,7 +622,8 @@ async def _api_worker_passthrough_ws(
                 queue_wait_ns=max(0, time.monotonic_ns() - queue_start_mono),
             )
         worker.mark_busy(worker_status, request_type, ticket_id=ticket.ticket_id)
-        ws_url = f"ws://{worker.host}:{worker.port}{_WORKER_REALTIME_PATH}?{identity_qs}"
+        worker_endpoint = worker.endpoint
+        ws_url = f"ws://{worker_endpoint}{_WORKER_REALTIME_PATH}?{identity_qs}"
         connect_start = time.monotonic_ns()
         if trace:
             trace.emit("worker_connection_start", direction="internal", mono_ns=connect_start)
@@ -745,6 +747,20 @@ async def _api_worker_passthrough_ws(
                     raw = json.dumps(frame, separators=(",", ":"))
                     if trace:
                         metadata = metadata_from_obj(frame, byte_count=wire_bytes)
+                else:
+                    frame = _as_frame(raw)
+                if frame.get("type") == "input.append" and isinstance(frame.get("input"), dict):
+                    audio = extract_audio_base64(frame["input"])
+                    if audio is not None:
+                        try:
+                            validate_pcm_audio(audio)
+                        except ValueError as exc:
+                            await gateway_send({
+                                "type": "error",
+                                "error": {"code": "invalid_audio_input", "message": str(exc)},
+                            })
+                            await ws.close(code=1007, reason="Invalid audio input")
+                            return
                 sent: Optional[float] = None
                 send_start = time.monotonic_ns()
                 if trace:
@@ -769,7 +785,7 @@ async def _api_worker_passthrough_ws(
                             local_frame_seq=seq,
                         )
                 finally:
-                    record_or_buffer("up", _as_frame(raw), recv_ts=recv, send_ts=sent, src="client")
+                    record_or_buffer("up", frame, recv_ts=recv, send_ts=sent, src="client")
 
         async def worker_to_client() -> None:
             async for raw in worker_ws:
@@ -777,6 +793,10 @@ async def _api_worker_passthrough_ws(
                 recv_mono = time.monotonic_ns()
                 seq = trace.new_frame_seq("down") if trace else None
                 frame = _as_frame(raw)
+                if frame.get("type") == "session.closed" and BACKEND_FATAL_FIELD in frame:
+                    if frame.pop(BACKEND_FATAL_FIELD) is True:
+                        pool.quarantine_worker(worker, endpoint=worker_endpoint)
+                    raw = json.dumps(frame, ensure_ascii=False, separators=(",", ":"))
                 if frame.get("type") == "session.created":
                     ensure_recorder(frame.get("session_id"))
                     if binary_media is not None:

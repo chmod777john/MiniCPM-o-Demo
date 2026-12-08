@@ -8,6 +8,9 @@ from typing import Dict, List
 API_PROTOCOL_VERSION = "5"
 """公开 Realtime API 的现行协议版本（见 docs/fc-duplex/semantic-realtime-api-v5.md）。"""
 
+BACKEND_FATAL_FIELD = "backend_fatal"
+"""Internal session.closed and worker health flag requesting worker removal."""
+
 API_INPUT_MODES = ("audio", "video", "omni")
 """公开audio/video,omni为历史URL别名;Worker内部input_mode仍为audio/omni。"""
 

@@ -32,12 +32,13 @@ def _pool() -> WorkerPool:
     return WorkerPool(worker_addresses=[])
 
 
-def _add_idle(pool: WorkerPool, worker_id: str) -> None:
+def _add_idle(pool: WorkerPool, worker_id: str):
     from gateway_modules.worker_pool import WorkerConnection
 
     pool.workers[worker_id] = WorkerConnection(
         worker_id=worker_id, host="127.0.0.1", port=1, gpu_id=0, status=GatewayWorkerStatus.IDLE,
     )
+    return pool.workers[worker_id]
 
 
 def test_endpoint_names_are_validated() -> None:
@@ -113,7 +114,7 @@ def _free_port() -> int:
         return sock.getsockname()[1]
 
 
-def _fake_worker_app(name: str) -> FastAPI:
+def _fake_worker_app(name: str, close_fields: dict) -> FastAPI:
     app = FastAPI()
 
     @app.get("/health")
@@ -140,7 +141,7 @@ def _fake_worker_app(name: str) -> FastAPI:
                                         "received_payload": frame.get("payload"),
                                         "transport_mode": ws.query_params.get("mode")})
                 elif frame.get("type") == "session.close":
-                    await ws.send_json({"type": "session.closed", "reason": "client"})
+                    await ws.send_json({"type": "session.closed", "reason": "client", **close_fields})
                     return
                 elif frame.get("type") == "opaque.echo":
                     await ws.send_text(raw)
@@ -153,10 +154,10 @@ def _fake_worker_app(name: str) -> FastAPI:
 
 
 class _FakeWorker:
-    def __init__(self, name: str) -> None:
+    def __init__(self, name: str, *, close_fields=None) -> None:
         self.name = name
         self.port = _free_port()
-        self.server = uvicorn.Server(uvicorn.Config(_fake_worker_app(name), host="127.0.0.1",
+        self.server = uvicorn.Server(uvicorn.Config(_fake_worker_app(name, close_fields or {}), host="127.0.0.1",
                                                     port=self.port, log_level="warning"))
         self.thread = threading.Thread(target=self.server.run, daemon=True)
 
@@ -512,3 +513,37 @@ def test_real_relay_preserves_text_bytes_and_finalizes_trace(gw, tmp_path, monke
     assert any(row.get("input_id") == "opaque-unit" for row in rows)
     assert any(str(row.get("api_session_id") or "").startswith("s_opaque_") for row in rows)
     assert "私密文本" not in content and "opaque-binary" not in content
+
+
+@pytest.mark.parametrize("fatal", [False, True])
+def test_gateway_quarantines_only_fatal_backend_close(gw, fatal):
+    close_fields = {"reason": "backend_error"}
+    if fatal:
+        close_fields["backend_fatal"] = True
+    with _FakeWorker("worker", close_fields=close_fields) as fake:
+        _register(gw, "alpha", "wa", fake.port)
+        with gw.websocket_connect("/v1/realtime?model=alpha&mode=audio") as ws:
+            ws.send_json({"type": "session.init", "payload": {}})
+            _until(ws, "session.created")
+            ws.send_json({"type": "session.close"})
+            terminal = _until(ws, "session.closed")[-1]
+            assert terminal == {"type": "session.closed", "reason": "backend_error"}
+        pool = gateway.endpoint_registry.get("alpha")
+        assert ("wa" not in pool.workers) is fatal
+
+
+def test_gateway_checks_realtime_audio_without_rewriting_pcm(gw):
+    import base64
+    import struct
+
+    with _FakeWorker("worker") as fake:
+        _register(gw, "alpha", "wa", fake.port)
+        with gw.websocket_connect("/v1/realtime?model=alpha&mode=audio") as ws:
+            ws.send_json({"type": "session.init", "payload": {}})
+            _until(ws, "session.created")
+            pcm = base64.b64encode(struct.pack("<ff", 0.25, -0.25)).decode("ascii")
+            ws.send_json({"type": "input.append", "input": {"audio": {"data": pcm}}})
+            assert ws.receive_json()["type"] == "echo"
+            ws.send_json({"type": "input.append", "input": {"audio": {"data": "invalid base64"}}})
+            assert ws.receive_json()["error"]["code"] == "invalid_audio_input"
+        assert "wa" in gateway.endpoint_registry.get("alpha").workers

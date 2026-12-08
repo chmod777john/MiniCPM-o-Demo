@@ -30,7 +30,7 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
 from worker_state import WorkerState, WorkerStatus
-from runtime.protocol import DEFAULT_WORKER_CAPABILITIES
+from runtime.protocol import BACKEND_FATAL_FIELD, DEFAULT_WORKER_CAPABILITIES
 from runtime.session import BackendRuntimeSession
 from gateway_modules.worker_backend_trace import create_local_trace, metadata_from_obj
 
@@ -80,6 +80,7 @@ class WorkerHealthResponse(BaseModel):
     worker_status: WorkerStatus
     gpu_id: int
     model_loaded: bool
+    backend_fatal: bool = False
     current_ticket_id: Optional[str] = None
     total_requests: int = 0
     avg_inference_time_ms: float = 0.0
@@ -199,6 +200,7 @@ async def health():
         worker_status=worker.state.status,
         gpu_id=worker.gpu_id,
         model_loaded=model_loaded,
+        backend_fatal=worker.state.status == WorkerStatus.ERROR,
         current_ticket_id=worker.state.current_ticket_id,
         total_requests=worker.state.total_requests,
         avg_inference_time_ms=avg_time,
@@ -330,6 +332,8 @@ async def _handle_remote_backend_runtime_ws(
         # from pull(). Serialize both senders and make the terminal frame a
         # barrier: no response or duplicate terminal may follow it.
         async with send_lock:
+            if payload.get("type") == "session.closed" and payload.get(BACKEND_FATAL_FIELD) is True:
+                worker.state.status = WorkerStatus.ERROR
             if terminal_sent:
                 return payload
             send_started_ns = time.monotonic_ns()
@@ -493,7 +497,8 @@ async def _handle_remote_backend_runtime_ws(
                         await runtime.aclose()
                     except Exception:
                         logger.exception("Remote backend transport cleanup failed")
-            worker.state.status = WorkerStatus.IDLE
+            if worker.state.status != WorkerStatus.ERROR:
+                worker.state.status = WorkerStatus.IDLE
             worker.state.current_ticket_id = None
             if admission_lock_owned:
                 _REALTIME_ADMISSION_LOCK.release()

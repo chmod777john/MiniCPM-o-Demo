@@ -1,3 +1,4 @@
-Created 2026-12-05 from demo-adapter-fc at 7311e3564eaf99103af69c23141584e6a4419263.
+# Worker fatal drain and gateway audio validation
 
-Validate WebSocket compression and binary media transport across Jemio, EA and the model Gateway.
+Created 2026-12-08 UTC from demo-adapter-fc at 13fbab0336e5fad3592f506dc8ebcf9ebdc65aed.
+This worktree implements and verifies the incident fixes in the gateway, worker and backend. Fast-forward demo-adapter-fc after verification.
