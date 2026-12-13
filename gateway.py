@@ -229,6 +229,8 @@ _WORKER_REALTIME_PATH = "/v1/realtime"
 
 
 def api_only_allows(path: str) -> bool:
+    if path == "/status" and os.environ.get("GATEWAY_STATUS_GROUP_BY_POD") == "1":
+        return True
     return path in _API_ONLY_EXACT or path.startswith(_API_ONLY_PREFIXES)
 
 
@@ -262,7 +264,7 @@ async def status():
             **worker_pool.pod_status_counts(),
             queue_length=worker_pool.queue_length,
             max_queue_size=worker_pool.max_queue_size,
-            running_tasks=worker_pool._get_running_tasks(),
+            running_tasks=[] if _API_ONLY else worker_pool._get_running_tasks(),
         )
 
     return ServiceStatus(
