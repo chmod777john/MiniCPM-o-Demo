@@ -49,16 +49,16 @@ Running / Available / self-test Passed
 expected_workers=1, registered_healthy=1, idle=1, busy=0
 ```
 
-在 Gateway Pod 内通过其实际监听的 `127.0.0.1:8006/v1/realtime`，经迁移后的 Gateway、原 r12-mon Worker、C++ backend 回放真实媒体：
+通过 37 机器上的 kubectl port-forward 到 LIS 的 `service-bf216007-gateway-public:8006`，经迁移后的 Gateway、原 r12-mon Worker、C++ backend 回放真实媒体：
 
 | 模式 | Session ID | 输入 Unit | 完成 Unit | 非空语音帧 | 关闭 |
 |---|---|---:|---:|---:|---|
-| FC audio | `949b7bc5aa4c64eca3d8c1387b3fbc1c` | 12 | 12 | 3 | `client_closed` |
-| FC video | `f4c6c39d966c3bbb852d28a6863495d8` | 12 | 12 | 3 | `client_closed` |
+| FC audio | `d0841ccc0bff7af717697c120b9365d8` | 12 | 12 | 3 | `client_closed` |
+| FC video | `fe9e08b69d83bc1527ace5d1cfb68276` | 12 | 12 | 3 | `client_closed` |
 | 普通 audio | `dddc8c42550a1172f74c176c9b58fe27` | 6 | 6 | 6 | `client_closed` |
 | 普通 video | `00c79b6f92c6c926d80d1c67d6006d68` | 6 | 6 | 6 | `client_closed` |
 
-视频模式 C++ 指标包含 `vision_slices=3`、`vision_tokens=192`，证明视频帧进入推理。日志和完整事件在 37 的 `probe-pod/` 与 `probe-ordinary-six/` 子目录；回放输入复制自 `/user/weihongliang/deploy-runs/20261117-pro5000-lis-from-scratch/probe/api-payloads-speech.json`。
+视频模式 C++ 指标包含 `vision_slices=3`、`vision_tokens=192`，证明视频帧进入推理。日志和完整事件在 37 的 `probe-pod/`、`probe-ordinary-six/` 与 `probe-pod-ordinary/` 子目录；回放输入复制自 `/user/weihongliang/deploy-runs/20261117-pro5000-lis-from-scratch/probe/api-payloads-speech.json`。额外经本机 SSH 隧道 port-forward 重放了 FC audio/video 各 12 Unit，结果在本地 `probe-via-portforward/`。
 
 ## Metrics 边界
 
@@ -69,5 +69,5 @@ expected_workers=1, registered_healthy=1, idle=1, busy=0
 
 ## 对外路由验证范围
 
-LIS 控制面自测通过，Gateway Pod 内的真实媒体会话也通过。当前执行环境访问服务 DNS 的 WebSocket Upgrade 超时，因此没有从外部客户端验证 LIS 公网 ingress / shared-entry 的握手。服务的外部 WebSocket 路由仍需在可达该 LIS 域名的网络环境补一次连接验证.
+LIS 控制面自测通过，真实媒体也经 Gateway 公有 ClusterIP Service 完成转发。执行环境访问 LIS 服务 DNS 的 WebSocket Upgrade 超时，因此没有从外部客户端验证公网 ingress / shared-entry 的握手。为释放 Pro5000 测试资源，完成验收后已停止测试服务，保留模板和镜像。正式端到端访问仍需在可达 LIS 服务域名的网络环境验证。
 
