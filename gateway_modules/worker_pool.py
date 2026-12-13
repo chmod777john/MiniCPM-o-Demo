@@ -809,6 +809,68 @@ class WorkerPool:
         # 尝试调度下一个
         self._dispatch_next()
 
+    async def release_cpp_worker(self, worker: WorkerConnection, endpoint: str,
+                                 request_type: str, duration_s: float) -> None:
+        """Hold the slot until the C++ Worker finishes session handoff."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 10.0
+        idle_since = None
+        ready = False
+        while self._client is not None and loop.time() < deadline:
+            if worker.removed or worker.endpoint != endpoint:
+                return
+            try:
+                response = await self._client.get(f"{worker.url}/health", timeout=2.0)
+                health = response.json() if response.status_code == 200 else {}
+            except (httpx.HTTPError, ValueError):
+                health = {}
+            if worker.removed or worker.endpoint != endpoint:
+                return
+            if not isinstance(health, dict):
+                health = {}
+            if health.get(BACKEND_FATAL_FIELD) is True:
+                self.quarantine_worker(worker, endpoint=endpoint)
+                return
+            now = loop.time()
+            if health.get("worker_status") == "idle":
+                if idle_since is None:
+                    idle_since = now
+                elif now - idle_since >= 0.5:
+                    ready = True
+                    break
+            else:
+                idle_since = None
+            await asyncio.sleep(0.25)
+
+        if not worker.removed and worker.endpoint == endpoint:
+            self.release_worker(worker, request_type=request_type, duration_s=duration_s, failed=not ready)
+
+    def pod_status_counts(self) -> dict[str, int]:
+        """Fold Worker slots into the Pod-level counts expected by LIS."""
+        pods: dict[str, list[WorkerConnection]] = {}
+        for worker in self.workers.values():
+            pod = worker.labels.get("pod") or worker.gpu_group or worker.worker_id
+            pods.setdefault(pod, []).append(worker)
+        counts = dict.fromkeys(
+            ("total", "idle", "busy", "duplex", "loading", "error", "offline"), 0,
+        )
+        counts["total"] = len(pods)
+        for workers in pods.values():
+            states = {worker.status for worker in workers}
+            if GatewayWorkerStatus.ERROR in states:
+                counts["error"] += 1
+            elif GatewayWorkerStatus.LOADING in states:
+                counts["loading"] += 1
+            elif states == {GatewayWorkerStatus.OFFLINE}:
+                counts["offline"] += 1
+            elif any(worker.is_busy for worker in workers):
+                counts["busy"] += 1
+                if states & {GatewayWorkerStatus.DUPLEX_ACTIVE, GatewayWorkerStatus.DUPLEX_PAUSED}:
+                    counts["duplex"] += 1
+            else:
+                counts["idle"] += 1
+        return {f"{state}_workers": count for state, count in counts.items()}
+
     def cancel(self, ticket_id: str) -> bool:
         """取消排队
 

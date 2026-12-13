@@ -1,4 +1,2 @@
-# Worker fatal drain and gateway audio validation
-
-Created 2026-12-08 UTC from demo-adapter-fc at 13fbab0336e5fad3592f506dc8ebcf9ebdc65aed.
-This worktree implements and verifies the incident fixes in the gateway, worker and backend. Fast-forward demo-adapter-fc after verification.
+# LIS C++ Gateway worktree
+Created on 2026-12-13 UTC from demo-adapter-fc at 6b1dccaffefea589c9acfd78b48684e1cdce4231 to migrate the LIS Gateway contract and verify the existing r12-mon C++ Worker. Changes are isolated to this branch until acceptance.

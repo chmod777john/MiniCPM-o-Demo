@@ -229,6 +229,8 @@ _WORKER_REALTIME_PATH = "/v1/realtime"
 
 
 def api_only_allows(path: str) -> bool:
+    if path == "/status" and os.environ.get("GATEWAY_STATUS_GROUP_BY_POD") == "1":
+        return True
     return path in _API_ONLY_EXACT or path.startswith(_API_ONLY_PREFIXES)
 
 
@@ -255,6 +257,15 @@ async def status():
     """服务状态"""
     if worker_pool is None:
         raise HTTPException(status_code=503, detail="Service not ready")
+
+    if os.environ.get("GATEWAY_STATUS_GROUP_BY_POD") == "1":
+        return ServiceStatus(
+            gateway_healthy=True,
+            **worker_pool.pod_status_counts(),
+            queue_length=worker_pool.queue_length,
+            max_queue_size=worker_pool.max_queue_size,
+            running_tasks=[] if _API_ONLY else worker_pool._get_running_tasks(),
+        )
 
     return ServiceStatus(
         gateway_healthy=True,
@@ -596,7 +607,16 @@ async def _api_worker_passthrough_ws(
         return ticket, worker
 
     import websockets
+    legacy_cpp_worker = os.environ.get("GATEWAY_LIS_CPP_WORKER") == "1"
+    worker_path = _WORKER_REALTIME_PATH
+    if legacy_cpp_worker:
+        worker_path = "/v1/worker/chat" if request_type == "chat" else "/v1/worker/duplex"
+        if source_mode == "omni":
+            identity = {**identity, "source_mode": "video"}
     forwarded_query = list(ws.query_params.multi_items())
+    if legacy_cpp_worker:
+        # The legacy worker derives FC input_mode from the resolved source mode.
+        forwarded_query = [(key, value) for key, value in forwarded_query if key != "source_mode"]
     present = {key for key, _ in forwarded_query}
     forwarded_query.extend((key, value) for key, value in identity.items() if value and key not in present)
     identity_qs = urlencode(forwarded_query)
@@ -604,7 +624,7 @@ async def _api_worker_passthrough_ws(
     # 分到的 Worker 连不上（例如刚挂掉、健康检查还没发现）：标为离线并重新排队一次，
     # 而不是直接让这次会话失败。
     worker_ws = None
-    for attempt in range(2):
+    for attempt in range(4 if legacy_cpp_worker else 2):
         queue_start_mono = time.monotonic_ns()
         acquired = await acquire_worker()
         if acquired is None:
@@ -623,7 +643,7 @@ async def _api_worker_passthrough_ws(
             )
         worker.mark_busy(worker_status, request_type, ticket_id=ticket.ticket_id)
         worker_endpoint = worker.endpoint
-        ws_url = f"ws://{worker_endpoint}{_WORKER_REALTIME_PATH}?{identity_qs}"
+        ws_url = f"ws://{worker_endpoint}{worker_path}?{identity_qs}"
         connect_start = time.monotonic_ns()
         if trace:
             trace.emit("worker_connection_start", direction="internal", mono_ns=connect_start)
@@ -913,7 +933,10 @@ async def _api_worker_passthrough_ws(
                 binary_media.close()
             live_sessions.unregister(live)
             duration = (datetime.now() - task_start).total_seconds()
-            pool.release_worker(worker, request_type=request_type, duration_s=duration)
+            if legacy_cpp_worker:
+                await pool.release_cpp_worker(worker, worker_endpoint, request_type, duration)
+            else:
+                pool.release_worker(worker, request_type=request_type, duration_s=duration)
             if trace:
                 await trace.close()
             try:
@@ -1068,7 +1091,8 @@ async def realtime_info():
 async def realtime_ws(ws: WebSocket):
     """Resolve one public model ID to its pool; instances stay an internal concern."""
     model_id = ws.query_params.get("model")
-    mode = ws.query_params.get("mode")
+    legacy_cpp_worker = os.environ.get("GATEWAY_LIS_CPP_WORKER") == "1"
+    mode = ws.query_params.get("mode", "video" if legacy_cpp_worker else None)
     async def reject(code: str, message: str, close_code: int):
         await ws.accept()
         await ws.send_json({"type": "error", "error": {"code": code, "message": message}})
@@ -1081,7 +1105,10 @@ async def realtime_ws(ws: WebSocket):
         return
     try:
         entries = catalog_entries(endpoint_registry)
-        if not model_id:
+        if legacy_cpp_worker and allow_single_model and len(entries) == 1:
+            # LIS can pass a served-model selector distinct from the Worker identity.
+            selected = entries[0]
+        elif not model_id:
             if len(entries) != 1:
                 await reject("model_required", "An explicit model is required unless exactly one model is registered", 1008)
                 return
@@ -1099,7 +1126,7 @@ async def realtime_ws(ws: WebSocket):
     if mode not in model["capabilities"]["modes"]:
         await reject("unsupported_mode", f"Unsupported mode for this model: {mode}", 1008)
         return
-    await _realtime_entry(ws, pool=pool, endpoint_name=pool_name, allow_chat=True)
+    await _realtime_entry(ws, pool=pool, endpoint_name=pool_name, allow_chat=True, mode=mode)
 
 
 @app.websocket("/e/{endpoint}/v1/realtime")
@@ -1118,9 +1145,11 @@ async def endpoint_realtime_ws(ws: WebSocket, endpoint: str):
 
 async def _realtime_entry(
     ws: WebSocket, *, pool: Optional[WorkerPool], endpoint_name: str, allow_chat: bool,
+    mode: Optional[str] = None,
 ) -> None:
     """Schedule one session and relay it through the common Worker transport."""
-    mode = ws.query_params.get("mode")
+    if mode is None:
+        mode = ws.query_params.get("mode")
 
     if mode == "chat":
         if not allow_chat:

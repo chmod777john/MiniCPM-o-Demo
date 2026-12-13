@@ -114,14 +114,14 @@ def _free_port() -> int:
         return sock.getsockname()[1]
 
 
-def _fake_worker_app(name: str, close_fields: dict) -> FastAPI:
+def _fake_worker_app(name: str, close_fields: dict, realtime_path: str) -> FastAPI:
     app = FastAPI()
 
     @app.get("/health")
     async def health():
         return {"worker_status": "idle"}
 
-    @app.websocket("/v1/realtime")
+    @app.websocket(realtime_path)
     async def duplex(ws: WebSocket):
         await ws.accept()
         try:
@@ -139,12 +139,16 @@ def _fake_worker_app(name: str, close_fields: dict) -> FastAPI:
                                         "worker": name,
                                         "input_mode": (frame.get("payload") or {}).get("input_mode"),
                                         "received_payload": frame.get("payload"),
-                                        "transport_mode": ws.query_params.get("mode")})
+                                        "transport_mode": ws.query_params.get("mode"),
+                                        "source_mode": ws.query_params.get("source_mode")})
                 elif frame.get("type") == "session.close":
                     await ws.send_json({"type": "session.closed", "reason": "client", **close_fields})
                     return
                 elif frame.get("type") == "opaque.echo":
                     await ws.send_text(raw)
+                elif frame.get("type") == "opaque.emit":
+                    for event in frame.get("events", []):
+                        await ws.send_text(event)
                 else:
                     await ws.send_json({"type": "echo", "worker": name})
         except WebSocketDisconnect:
@@ -154,10 +158,10 @@ def _fake_worker_app(name: str, close_fields: dict) -> FastAPI:
 
 
 class _FakeWorker:
-    def __init__(self, name: str, *, close_fields=None) -> None:
+    def __init__(self, name: str, *, close_fields=None, realtime_path="/v1/realtime") -> None:
         self.name = name
         self.port = _free_port()
-        self.server = uvicorn.Server(uvicorn.Config(_fake_worker_app(name, close_fields or {}), host="127.0.0.1",
+        self.server = uvicorn.Server(uvicorn.Config(_fake_worker_app(name, close_fields or {}, realtime_path), host="127.0.0.1",
                                                     port=self.port, log_level="warning"))
         self.thread = threading.Thread(target=self.server.run, daemon=True)
 
@@ -356,6 +360,33 @@ def test_api_only_mode_hides_everything_else(gw: TestClient, monkeypatch) -> Non
         assert gw.get("/v1/models").status_code == 200
         for path in ("/status", "/workers", "/api/queue", "/sessions", "/", "/admin", "/api/config/eta"):
             assert gw.get(path).status_code == 404, path
+
+
+def test_lis_api_only_status_and_unit_metrics_passthrough(gw: TestClient, monkeypatch) -> None:
+    monkeypatch.setattr(gateway, "_API_ONLY", True)
+    monkeypatch.setenv("GATEWAY_STATUS_GROUP_BY_POD", "1")
+    monkeypatch.setenv("GATEWAY_LIS_CPP_WORKER", "1")
+    monkeypatch.setenv("GATEWAY_ALLOW_SINGLE_MODEL_DEFAULT", "1")
+
+    with _FakeWorker("cpp", realtime_path="/v1/worker/duplex") as worker:
+        _register(gw, "default", "cpp-0", worker.port, profile_id="worker-model")
+        status = gw.get("/status")
+        assert status.status_code == 200
+        assert status.json()["total_workers"] == 1
+        assert status.json()["idle_workers"] == 1
+        assert status.json()["running_tasks"] == []
+
+        with gw.websocket_connect("/v1/realtime?model=lis-served-model&mode=omni&source_mode=audio") as ws:
+            ws.send_json({"type": "session.init"})
+            assert _until(ws, "session.created")[-1]["source_mode"] == "video"
+
+            committed = '{ "type": "response.unit.committed", "unit_index": 0, "metrics": {"cost_llm_ms": 12.50, "future_field": [null, 3]} }'
+            metrics = '{"type":"response.unit.metrics","unit_index":0,"input_id":"unit-0","missing":["cost_tts_ms"]}'
+            ws.send_json({"type": "opaque.emit", "events": [committed, metrics]})
+            assert [ws.receive_text(), ws.receive_text()] == [committed, metrics]
+
+            ws.send_json({"type": "session.close"})
+            _until(ws, "session.closed")
 
 
 def test_messages_sent_while_queued_are_forwarded_after_dispatch(gw: TestClient) -> None:
