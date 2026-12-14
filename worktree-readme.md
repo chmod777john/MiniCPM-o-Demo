@@ -1,2 +1,7 @@
-# LIS C++ Gateway worktree
-Created on 2026-12-13 UTC from demo-adapter-fc at 6b1dccaffefea589c9acfd78b48684e1cdce4231 to migrate the LIS Gateway contract and verify the existing r12-mon C++ Worker. Changes are isolated to this branch until acceptance.
+# Worktree
+
+- Created: 2026-12-14T07:19:53Z
+- Base branch: `codehub/demo-adapter-fc`
+- Base commit: `5ab9b05fe5500a784843d6f188cf7fefcf77ec3b` (`Merge LIS C++ gateway migration`)
+- Worktree branch: `static-platform-links-20261214`
+- Purpose: replace the MiniCPM-o 4.5 test application with a static page that points visitors to the unified platform domains `platform.modelbest.cn` and `platform.modelbest.ai`.
