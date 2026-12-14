@@ -1,7 +1,11 @@
-FROM nginx:1.27-alpine
+FROM busybox:1.36
 
-COPY nginx.conf /etc/nginx/conf.d/default.conf
-COPY index.html /usr/share/nginx/html/index.html
+COPY index.html /www/index.html
+COPY health /www/health
+
+USER 65534:65534
 
 EXPOSE 8080
+
+CMD ["busybox", "httpd", "-f", "-p", "8080", "-h", "/www"]
 
